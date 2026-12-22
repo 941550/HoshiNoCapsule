@@ -1,21 +1,22 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v37-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v38-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20(纯净无统计)-2E9E5B?style=flat-square)](#隐私与联网说明)
 
-**Hoshi no Capsule** 是一款专为 **FlClash** 与 **星河岛（AstraIsland / 星流）** 打造的超轻量 LSPosed 模块（安装包仅约 `301 KB`）。它无需修改或重签名 FlClash 安装包，即可将 FlClash 前台通知中的实时上传 / 下载网速无缝投送上星河岛状态栏胶囊与展开大卡片，支持多款极光玻璃矢量图标随主题色同步换肤、跨进程静默暂停代理以及息屏零唤醒省电休眠。
+**Hoshi no Capsule** 是一款专为 **FlClash** 与 **星河岛（AstraIsland / 星流）** 打造的超轻量 LSPosed 模块（安装包仅约 `301 KB`）。它无需修改或重签名 FlClash 安装包，即可将 FlClash 前台通知中的实时上传 / 下载网速无缝投送上星河岛状态栏胶囊与展开大卡片，支持多款极光玻璃矢量图标随主题色同步换肤、跨进程静默暂停代理、原生退场动效以及息屏零唤醒省电休眠。
 
 ## 核心特性
 
 - **状态栏胶囊三模式 & 居中挖孔平衡**：支持在「下载速率」「上传 + 下载速率」「上传速率」三种模式间即时切换；双速率模式下自动以 `U+2007` 等宽数字空格平衡左右宽度，贴合居中挖孔屏对称视觉。
-- **双展开大卡片排版**：
-  - **紧凑单行（`GenericCard`）**：清爽展示当前配置名、实时上下行速率与快捷暂停按钮。
+- **双展开大卡片排版 & 全样式主题色联动**：
+  - **紧凑单行（`GenericCard`）**：清爽展示当前配置名、实时上下行速率与主题色高亮暂停按钮。
   - **详情仪表盘（`DetailsCard`）**：实时展示代理运行时长，支持「全部显示（上传 · 下载 · CPU · 内存）」与「上传 + 下载」双栏大字模式二选一，配备单键醒目暂停按钮。
 - **极光玻璃矢量徽章 & 胶囊卡片同步换肤**：内置纯代码自绘的磨砂玻璃质感 **「星轨脉冲」**、**「极光双流」** 高清矢量徽章以及 **「应用图标」** 三种图标；顶部状态栏收起态胶囊（含副胶囊小圆球）与展开大卡片默认同步换肤，并与 **星河蓝 / 星云紫 / 极光青 / 樱花粉** 4 套主题色实时联动。
-- **像素级标题居中 & 后台无感暂停**：支持展开大卡片主副标题居中对齐开关（双样式通用）；点击星河岛卡片上的「暂停」按钮时由 `SystemUI` 跨进程静默停用代理，不会误拉起 FlClash 主界面。
-- **息屏零唤醒 & 空闲 IPC 去重**：监听系统亮灭屏广播，锁屏期间完全暂停跨进程投送与进程 CPU / 内存采样，亮屏瞬时恢复；网速与画面内容未发生变化时自动跳过跨进程刷新，待机零额外耗电。
+- **杀后台防幽灵胶囊 & 丝滑 `Outro` 退场动效**：`Service.onDestroy` 生命周期兜底配合亮屏动态 `setStaleAt` 超时保护，强杀 FlClash 后自动回收残留胶囊；关闭代理时调用星河岛原生 `Outro` 丝滑呈现「已暂停」收尾动画。
+- **常驻 `SystemUI` 冷启动零丢包配置同步**：在未启动 FlClash 时修改模块设置，常驻 `SystemUI` 会自动持久化中转最新外观配置，下次 FlClash 冷启动首帧即刻对齐最新样式。
+- **息屏零唤醒 & 入口级零分配短路省电**：监听系统亮灭屏广播，息屏前自动解除超时并进入零唤醒深度休眠，亮屏瞬时恢复；亮屏网速静止时在 `onForeground` 入口直接短路跳过线程池派发，待机近乎零 CPU 开销。
 - **双风格界面 & 守护式 Root 静默云更新**：内置浅色 / 深色 / 跟随系统与 Miux（大圆角）/ COUI（紧凑）两套桌面与弹窗视觉体系；支持 SHA-256 完整性校验的脱离进程式 Root 静默覆盖自更新与一键双进程快捷重启。
 
 ## 安装与使用
@@ -28,7 +29,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-37.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-38.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -45,9 +46,9 @@
 | 路径 | 说明 |
 | --- | --- |
 | `src/com/hoshinocapsule/IslandModule.java` | LSPosed 模块入口（libxposed API 102），统一维护常量与版本号 |
-| `src/com/hoshinocapsule/SysUiHook.java` | `SystemUI` 进程：仅为 `com.follow.clash` 无损放行星河岛投送权限，并代发后台静默暂停动作 |
-| `src/com/hoshinocapsule/FlClashHook.java` | `FlClash` 进程：精准追踪前台通知服务生命周期（过滤 `TileService` 干扰，防下拉面板闪烁） |
-| `src/com/hoshinocapsule/Bridge.java` | 星河岛会话投送、胶囊与双卡片统一图标换肤、文字像素级居中、息屏休眠与全字段 IPC 去重 |
+| `src/com/hoshinocapsule/SysUiHook.java` | `SystemUI` 进程：无损放行星河岛投送权限、代发后台静默暂停动作，并常驻缓存中转最新外观配置 |
+| `src/com/hoshinocapsule/FlClashHook.java` | `FlClash` 进程：精准追踪前台通知服务启动、停止与 `onDestroy` 销毁兜底 |
+| `src/com/hoshinocapsule/Bridge.java` | 星河岛会话投送、胶囊与双卡片统一换肤、超时防残留、`Outro` 退场动效、息屏休眠与入口短路省电 |
 | `src/com/hoshinocapsule/MainActivity.java` | 模块桌面首页：双进程实时状态检测、一键快捷重启与守护式云更新交互 |
 | `src/com/hoshinocapsule/SettingsActivity.java` | 模块设置页：卡片样式、仪表盘显示项、胶囊与卡片图标、速率模式、文字居中与主题风格 |
 | `src/com/hoshinocapsule/Ui.java` / `Icons.java` | 统一主题配色系统、圆角对话框组件库、顶栏细线条矢量图标与星河岛极光玻璃徽章绘制 |
@@ -61,11 +62,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-37.apk
+# 编译产物：HoshiNoCapsule-38.apk
 ```
 
 ## 近期更新日志
 
+- **v38**：新增杀后台防「幽灵胶囊」自动回收机制（`Service.onDestroy` 兜底 + 亮屏动态 `setStaleAt` 超时保护）；关闭代理新增星河岛原生 `Outro`「已暂停」丝滑退场提示；新增常驻 `SystemUI` 配置中转实现 FlClash 冷启动零丢包样式同步；优化 `onForeground` 入口零分配短路省电，并将 4 套主题色同步覆盖至「紧凑单行」卡片。
 - **v37**：彻底移除匿名使用统计模块及相关联网代码（全模块仅保留云更新一项联网功能）；顶部状态栏收起态胶囊（含副胶囊小圆球）与展开大卡片改为默认同步换肤所选三款图标，并精简移除设置页冗余图标开关。
 - **v36**：新增息屏零唤醒休眠省电机制（锁屏期间自动暂停跨进程投送与采样，亮屏瞬时恢复）；优化展开卡片全字段空闲 IPC 去重与单线程 `Paint` 复用。
 - **v35**：修复云更新下载进度弹窗闪退问题，升级后台守护式 Root 静默自更新（覆盖安装后自动重新拉起新版界面提示重启生效）。

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.SystemClock;
 import io.github.libxposed.api.XposedInterface;
@@ -12,14 +13,37 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 系统界面进程：放行 FlClash 投送星河岛权限，并在独立透明任务栈中静默代发暂停/停止动作。 */
+/**
+ * 系统界面进程：
+ * 1. 仅为 FlClash 无损放行星河岛投送权限；
+ * 2. 在独立透明后台任务中静默代发暂停/停止动作；
+ * 3. 常驻缓存最新星河岛外观配置，供未运行的 FlClash 下次冷启动时零丢包即时对齐。
+ */
 final class SysUiHook {
     private static final String FLCLASH_STOP_ACTION = "com.follow.clash.action.STOP";
     private static final String FLCLASH_QUICK_ACTIVITY = "com.follow.clash.QuickActionActivity";
+    private static final String RELAY_PREFS = "hoshi_sysui_relay";
+
+    private static final String KEY_CONFIG_TS = "config_ts";
+    private static final String KEY_CAPSULE_MODE = "capsule_mode";
+    private static final String KEY_CARD_STYLE = "card_style";
+    private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
+    private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
+    private static final String KEY_ACCENT = "accent_key";
+    private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
 
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean RECEIVER_REGISTERED = new AtomicBoolean(false);
     private static volatile long lastRelayElapsed = 0L;
+
+    private static volatile boolean hasCachedConfig = false;
+    private static volatile long cachedConfigTs = 0L;
+    private static volatile String cachedCapsuleMode = "both";
+    private static volatile String cachedCardStyle = "compact";
+    private static volatile String cachedDashMetrics = "all";
+    private static volatile String cachedDashIcon = "star";
+    private static volatile String cachedAccent = "blue";
+    private static volatile boolean cachedCenterText = true;
 
     private SysUiHook() {}
 
@@ -95,10 +119,103 @@ final class SysUiHook {
         }
     }
 
+    private static SharedPreferences relayPrefs(Context ctx) {
+        try {
+            Context storageCtx = ctx;
+            if (Build.VERSION.SDK_INT >= 24 && !ctx.isDeviceProtectedStorage()) {
+                Context dp = ctx.createDeviceProtectedStorageContext();
+                if (dp != null) storageCtx = dp;
+            }
+            return storageCtx.getSharedPreferences(RELAY_PREFS, Context.MODE_PRIVATE);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void loadRelayCache(Context ctx) {
+        try {
+            SharedPreferences sp = relayPrefs(ctx);
+            if (sp == null || !sp.contains(KEY_CAPSULE_MODE)) return;
+            cachedConfigTs = sp.getLong(KEY_CONFIG_TS, 0L);
+            cachedCapsuleMode = sp.getString(KEY_CAPSULE_MODE, "both");
+            cachedCardStyle = sp.getString(KEY_CARD_STYLE, "compact");
+            cachedDashMetrics = sp.getString(KEY_DASHBOARD_METRICS, "all");
+            cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "star");
+            cachedAccent = sp.getString(KEY_ACCENT, "blue");
+            cachedCenterText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
+            hasCachedConfig = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void updateRelayCacheFromIntent(Context ctx, Intent intent) {
+        if (intent == null || !intent.hasExtra(KEY_CAPSULE_MODE)) {
+            return;
+        }
+        long ts = intent.getLongExtra(KEY_CONFIG_TS, 0L);
+        if (hasCachedConfig && ts > 0L && cachedConfigTs > ts) {
+            return;
+        }
+        if (ts > 0L) {
+            cachedConfigTs = ts;
+        } else if (cachedConfigTs <= 0L) {
+            cachedConfigTs = System.currentTimeMillis();
+        }
+        String capMode = intent.getStringExtra(KEY_CAPSULE_MODE);
+        String cStyle = intent.getStringExtra(KEY_CARD_STYLE);
+        String dMetrics = intent.getStringExtra(KEY_DASHBOARD_METRICS);
+        String dIcon = intent.getStringExtra(KEY_DASHBOARD_ICON);
+        String accent = intent.getStringExtra(KEY_ACCENT);
+        if (capMode != null) cachedCapsuleMode = capMode;
+        if (cStyle != null) cachedCardStyle = cStyle;
+        if (dMetrics != null) cachedDashMetrics = dMetrics;
+        if (dIcon != null) cachedDashIcon = dIcon;
+        if (accent != null) cachedAccent = accent;
+        if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
+            cachedCenterText = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
+        }
+        hasCachedConfig = true;
+        try {
+            SharedPreferences sp = relayPrefs(ctx);
+            if (sp != null) {
+                sp.edit()
+                        .putLong(KEY_CONFIG_TS, cachedConfigTs)
+                        .putString(KEY_CAPSULE_MODE, cachedCapsuleMode)
+                        .putString(KEY_CARD_STYLE, cachedCardStyle)
+                        .putString(KEY_DASHBOARD_METRICS, cachedDashMetrics)
+                        .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
+                        .putString(KEY_ACCENT, cachedAccent)
+                        .putBoolean(KEY_CENTER_CARD_TEXT, cachedCenterText)
+                        .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void pushCachedConfigToFlClash(Context ctx, XposedModule module) {
+        if (!hasCachedConfig) return;
+        try {
+            Intent cfg = new Intent(IslandModule.ACTION_CONFIG);
+            cfg.setPackage(IslandModule.FLCLASH);
+            cfg.putExtra(KEY_CONFIG_TS, cachedConfigTs);
+            cfg.putExtra(KEY_CAPSULE_MODE, cachedCapsuleMode);
+            cfg.putExtra(KEY_CARD_STYLE, cachedCardStyle);
+            cfg.putExtra(KEY_DASHBOARD_METRICS, cachedDashMetrics);
+            cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
+            cfg.putExtra(KEY_ACCENT, cachedAccent);
+            cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
+            ctx.sendBroadcast(cfg);
+            module.log(4, IslandModule.TAG, "sysui relayed cached config to FlClash ts=" + cachedConfigTs);
+        } catch (Throwable t) {
+            module.log(5, IslandModule.TAG, "sysui pushCachedConfig err: " + t);
+        }
+    }
+
     private static void registerStatusReceiver(final XposedModule module, final Context ctx) {
         if (ctx == null || !RECEIVER_REGISTERED.compareAndSet(false, true)) {
             return;
         }
+        loadRelayCache(ctx);
         try {
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
@@ -114,7 +231,12 @@ final class SysUiHook {
                             lastRelayElapsed = now;
                             ctx.startActivity(buildStopIntent());
                             module.log(4, IslandModule.TAG, "sysui relayed stop action");
+                        } else if (IslandModule.ACTION_CONFIG.equals(action)) {
+                            updateRelayCacheFromIntent(ctx, intent);
+                        } else if (IslandModule.ACTION_SYNC_REQ.equals(action)) {
+                            pushCachedConfigToFlClash(ctx, module);
                         } else if (IslandModule.ACTION_QUERY.equals(action)) {
+                            updateRelayCacheFromIntent(ctx, intent);
                             Intent out = new Intent(IslandModule.ACTION_STATUS);
                             out.setPackage(IslandModule.PACKAGE);
                             out.putExtra("sysui", 1);
@@ -127,13 +249,15 @@ final class SysUiHook {
             };
             IntentFilter filter = new IntentFilter();
             filter.addAction(IslandModule.ACTION_QUERY);
+            filter.addAction(IslandModule.ACTION_CONFIG);
+            filter.addAction(IslandModule.ACTION_SYNC_REQ);
             filter.addAction(IslandModule.ACTION_RELAY_STOP);
             if (Build.VERSION.SDK_INT >= 33) {
                 ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
             } else {
                 ctx.registerReceiver(receiver, filter);
             }
-            module.log(4, IslandModule.TAG, "sysui status receiver registered");
+            module.log(4, IslandModule.TAG, "sysui status & config relay receiver registered");
         } catch (Throwable t) {
             RECEIVER_REGISTERED.set(false);
             module.log(5, IslandModule.TAG, "sysui status receiver failed: " + t);

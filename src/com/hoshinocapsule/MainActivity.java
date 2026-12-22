@@ -191,8 +191,8 @@ public class MainActivity extends Activity {
     }
 
     private void sendQuery(boolean subscribe) {
-        sendQueryTo(IslandModule.SYSTEMUI, subscribe, false);
-        sendQueryTo(IslandModule.FLCLASH, subscribe, true);
+        sendQueryTo(IslandModule.SYSTEMUI, subscribe, subscribe);
+        sendQueryTo(IslandModule.FLCLASH, subscribe, subscribe);
     }
 
     private void sendQueryTo(String targetPkg, boolean subscribe, boolean includeIslandPrefs) {
@@ -201,12 +201,7 @@ public class MainActivity extends Activity {
             query.setPackage(targetPkg);
             query.putExtra("subscribe", subscribe);
             if (includeIslandPrefs) {
-                query.putExtra("capsule_mode", Ui.getCapsuleMode(this));
-                query.putExtra("card_style", Ui.getCardStyle(this));
-                query.putExtra("dashboard_metrics", Ui.getDashboardMetrics(this));
-                query.putExtra("dashboard_icon", Ui.getDashboardIcon(this));
-                query.putExtra("accent_key", Ui.getAccent(this));
-                query.putExtra("center_card_text", Ui.isCenterCardText(this));
+                Ui.attachIslandConfigExtras(this, query, Ui.getConfigTimestamp(this));
             }
             sendBroadcast(query);
         } catch (Throwable ignored) {

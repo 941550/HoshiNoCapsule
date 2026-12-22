@@ -255,16 +255,37 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
+    static long getConfigTimestamp(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getLong("config_ts", 0L);
+    }
+
+    static void attachIslandConfigExtras(Context c, Intent i, long ts) {
+        if (ts > 0L) {
+            i.putExtra("config_ts", ts);
+        }
+        i.putExtra("capsule_mode", getCapsuleMode(c));
+        i.putExtra("card_style", getCardStyle(c));
+        i.putExtra("dashboard_metrics", getDashboardMetrics(c));
+        i.putExtra("dashboard_icon", getDashboardIcon(c));
+        i.putExtra("accent_key", getAccent(c));
+        i.putExtra("center_card_text", isCenterCardText(c));
+    }
+
     static void broadcastIslandConfig(Context c) {
+        long ts = System.currentTimeMillis();
+        try {
+            c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putLong("config_ts", ts).apply();
+        } catch (Throwable ignored) {
+        }
+        sendConfigToPackage(c, IslandModule.FLCLASH, ts);
+        sendConfigToPackage(c, IslandModule.SYSTEMUI, ts);
+    }
+
+    private static void sendConfigToPackage(Context c, String pkg, long ts) {
         try {
             Intent i = new Intent(IslandModule.ACTION_CONFIG);
-            i.setPackage(IslandModule.FLCLASH);
-            i.putExtra("capsule_mode", getCapsuleMode(c));
-            i.putExtra("card_style", getCardStyle(c));
-            i.putExtra("dashboard_metrics", getDashboardMetrics(c));
-            i.putExtra("dashboard_icon", getDashboardIcon(c));
-            i.putExtra("accent_key", getAccent(c));
-            i.putExtra("center_card_text", isCenterCardText(c));
+            i.setPackage(pkg);
+            attachIslandConfigExtras(c, i, ts);
             c.sendBroadcast(i);
         } catch (Throwable ignored) {
         }

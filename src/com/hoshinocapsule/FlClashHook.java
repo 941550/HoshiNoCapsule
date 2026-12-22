@@ -8,7 +8,7 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** FlClash 进程：获取 Application 上下文，并精确跟踪前台通知服务的启动与结束。 */
+/** FlClash 进程：获取 Application 上下文，并精确跟踪前台通知服务的启动、停止与销毁兜底。 */
 final class FlClashHook {
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
 
@@ -83,12 +83,13 @@ final class FlClashHook {
             module.log(6, IslandModule.TAG, "hook startForeground failed", t);
         }
 
-        // 仅在真正移除通知或停止当前前台服务实例时结束胶囊，避免 TileService 等辅助服务 stopSelf 误杀胶囊
+        // 仅在真正移除通知、停止或销毁当前前台服务实例时结束胶囊（含 onDestroy 兜底，防异常退场残留幽灵胶囊）
         for (Method method : Service.class.getDeclaredMethods()) {
             final String name = method.getName();
             if (!"stopForeground".equals(name)
                     && !"stopSelf".equals(name)
-                    && !"stopSelfResult".equals(name)) {
+                    && !"stopSelfResult".equals(name)
+                    && !"onDestroy".equals(name)) {
                 continue;
             }
             final Class<?>[] types = method.getParameterTypes();

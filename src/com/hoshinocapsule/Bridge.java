@@ -33,6 +33,7 @@ import com.astraisland.sdk.IslandCard;
 import com.astraisland.sdk.IslandClient;
 import com.astraisland.sdk.IslandImage;
 import com.astraisland.sdk.IslandResult;
+import com.astraisland.sdk.Outro;
 import com.astraisland.sdk.Priority;
 import com.astraisland.sdk.TextButton;
 import io.github.libxposed.api.XposedModule;
@@ -46,8 +47,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 在 FlClash 进程里把前台通知里的实时网速投送到星河岛。
- * 顶部状态栏胶囊（及副胶囊小圆球）与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤为所选图标，随主题色实时联动，
- * 并包含息屏零唤醒休眠、全字段空闲 IPC 去重与单线程 Paint 复用优化。
+ * - 顶部状态栏胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动；
+ * - 亮屏动态 setStaleAt 超时防杀后台幽灵胶囊，息屏前自动解除超时并进入零唤醒深度休眠；
+ * - 关闭代理时播放原生 Outro 丝滑收尾动画；
+ * - 冷启动自动向常驻 SystemUI 拉取最新配置缓存，并在 onForeground 入口做零分配短路去重。
  */
 final class Bridge {
     private static final String TAG = IslandModule.TAG;
@@ -55,6 +58,7 @@ final class Bridge {
     private static final String ACTION_BUTTON_ID = "flclash_stop";
 
     private static final String BRIDGE_PREFS = "hoshi_capsule_bridge";
+    private static final String KEY_CONFIG_TS = "config_ts";
     private static final String KEY_CAPSULE_MODE = "capsule_mode";
     private static final String KEY_CARD_STYLE = "card_style";
     private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
@@ -65,6 +69,13 @@ final class Bridge {
     private static final int ICON_WIDTH_DIGITS = 3;
     private static final int MAX_BALANCE_PAD = 16;
     private static final long UI_LEASE_MS = 8000L;
+    /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收幽灵胶囊）。 */
+    private static final long STALE_TIMEOUT_MS = 25000L;
+    /** 网速完全静止时的亮屏保活续期周期（同时在入口短路其余每秒通知回调，零线程派发）。 */
+    private static final long IDLE_HEARTBEAT_MS = 10000L;
+    /** 四格仪表盘在网速完全静止时的 CPU/内存低频采样与保活周期。 */
+    private static final long IDLE_DASH_ALL_HEARTBEAT_MS = 4000L;
+
     private static final int CPU_CORES = Math.max(1, Runtime.getRuntime().availableProcessors());
     private static final long PAGE_SIZE = resolvePageSize();
 
@@ -92,6 +103,7 @@ final class Bridge {
     private static volatile Context appCtx;
     private static volatile PowerManager powerManager;
     private static volatile boolean screenInteractive = true;
+    private static volatile boolean pendingSleepHold = false;
     private static volatile IslandClient client;
     private static volatile PendingIntent openIntent;
     private static volatile WeakReference<Object> activeServiceRef;
@@ -99,6 +111,7 @@ final class Bridge {
     private static volatile String cachedBadgeKey;
     private static volatile IslandImage cachedBadgeImage;
 
+    private static volatile long localConfigTs = 0L;
     /** 胶囊显示模式："both"（上传+下载，默认）、"down"（仅下载）、"up"（仅上传）。 */
     private static volatile String capsuleMode = "both";
     /** 展开卡片样式："compact"（紧凑单行，默认）、"dashboard"（详情仪表盘大卡）。 */
@@ -124,8 +137,10 @@ final class Bridge {
     private static volatile long lastCpuTimeMs = 0L;
     private static volatile String cachedCpuText = "0%";
 
-    /** 上一帧成功投送到星流的完整渲染指纹，用于紧凑单行与详情仪表盘双模式空闲 IPC 去重。 */
+    /** 上一帧成功投送到星流的完整渲染指纹、时间戳与运行时长分钟数。 */
     private static volatile String pushedSignature = null;
+    private static volatile long lastPushElapsed = 0L;
+    private static volatile long lastPushedUptimeMin = -1L;
     private static volatile boolean activityActive = false;
     private static volatile boolean suppressed = false;
     private static volatile long backoffUntilElapsed = 0L;
@@ -201,6 +216,18 @@ final class Bridge {
             log("client init failed: " + t);
         }
         registerReceivers();
+        requestConfigSyncFromSystemUi();
+    }
+
+    private static void requestConfigSyncFromSystemUi() {
+        Context ctx = appCtx;
+        if (ctx == null) return;
+        try {
+            Intent req = new Intent(IslandModule.ACTION_SYNC_REQ);
+            req.setPackage(IslandModule.SYSTEMUI);
+            ctx.sendBroadcast(req);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void loadSavedPrefs() {
@@ -208,6 +235,7 @@ final class Bridge {
         if (ctx == null) return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE);
+            localConfigTs = sp.getLong(KEY_CONFIG_TS, 0L);
             capsuleMode = normalizeMode(sp.getString(KEY_CAPSULE_MODE, "both"));
             cardStyle = normalizeCardStyle(sp.getString(KEY_CARD_STYLE, "compact"));
             dashboardMetrics = normalizeDashMetrics(sp.getString(KEY_DASHBOARD_METRICS, "all"));
@@ -249,85 +277,90 @@ final class Bridge {
 
     private static void invalidateAndPublish() {
         pushedSignature = null;
+        lastPushElapsed = 0L;
         backoffUntilElapsed = 0L;
         if (proxyRunning && screenInteractive) {
             publish();
         }
     }
 
-    private static void applyCapsuleMode(String newMode) {
-        if (newMode == null || newMode.isEmpty()) return;
-        String clean = normalizeMode(newMode);
-        if (clean.equals(capsuleMode)) return;
-        capsuleMode = clean;
-        saveStringPref(KEY_CAPSULE_MODE, clean);
-        log("capsule mode updated -> " + clean);
-        invalidateAndPublish();
-    }
-
-    private static void applyCardStyle(String newStyle) {
-        if (newStyle == null || newStyle.isEmpty()) return;
-        String clean = normalizeCardStyle(newStyle);
-        if (clean.equals(cardStyle)) return;
-        cardStyle = clean;
-        saveStringPref(KEY_CARD_STYLE, clean);
-        log("card style updated -> " + clean);
-        invalidateAndPublish();
-    }
-
-    private static void applyDashboardMetrics(String newMetrics) {
-        if (newMetrics == null || newMetrics.isEmpty()) return;
-        String clean = normalizeDashMetrics(newMetrics);
-        if (clean.equals(dashboardMetrics)) return;
-        dashboardMetrics = clean;
-        saveStringPref(KEY_DASHBOARD_METRICS, clean);
-        log("dashboard metrics updated -> " + clean);
-        invalidateAndPublish();
-    }
-
-    private static void applyDashboardIcon(String newIcon) {
-        if (newIcon == null || newIcon.isEmpty()) return;
-        String clean = normalizeDashIcon(newIcon);
-        if (clean.equals(dashboardIcon)) return;
-        dashboardIcon = clean;
-        saveStringPref(KEY_DASHBOARD_ICON, clean);
-        log("island icon updated -> " + clean);
-        invalidateAndPublish();
-    }
-
-    private static void applyAccentKey(String newAccent) {
-        if (newAccent == null || newAccent.isEmpty()) return;
-        String clean = normalizeAccent(newAccent);
-        if (clean.equals(accentKey)) return;
-        accentKey = clean;
-        saveStringPref(KEY_ACCENT, clean);
-        log("accent key updated -> " + clean);
-        invalidateAndPublish();
-    }
-
-    private static void applyCenterCardText(boolean center) {
-        if (center == centerCardText) return;
-        centerCardText = center;
-        saveBooleanPref(KEY_CENTER_CARD_TEXT, center);
-        log("center card text updated -> " + center);
-        invalidateAndPublish();
-    }
-
-    private static void saveStringPref(String k, String v) {
-        Context ctx = appCtx;
-        if (ctx == null) return;
-        try {
-            ctx.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE).edit().putString(k, v).apply();
-        } catch (Throwable ignored) {
+    private static void applyConfigBundle(Intent intent) {
+        long incomingTs = intent.getLongExtra(KEY_CONFIG_TS, 0L);
+        if (incomingTs > 0L && localConfigTs > incomingTs) {
+            return;
         }
-    }
-
-    private static void saveBooleanPref(String k, boolean v) {
+        boolean changed = false;
+        SharedPreferences.Editor ed = null;
         Context ctx = appCtx;
-        if (ctx == null) return;
-        try {
-            ctx.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(k, v).apply();
-        } catch (Throwable ignored) {
+        if (ctx != null) {
+            try {
+                ed = ctx.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE).edit();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (incomingTs > 0L && incomingTs != localConfigTs) {
+            localConfigTs = incomingTs;
+            if (ed != null) ed.putLong(KEY_CONFIG_TS, incomingTs);
+        }
+        if (intent.hasExtra(KEY_CAPSULE_MODE)) {
+            String clean = normalizeMode(intent.getStringExtra(KEY_CAPSULE_MODE));
+            if (!clean.equals(capsuleMode)) {
+                capsuleMode = clean;
+                if (ed != null) ed.putString(KEY_CAPSULE_MODE, clean);
+                changed = true;
+            }
+        }
+        if (intent.hasExtra(KEY_CARD_STYLE)) {
+            String clean = normalizeCardStyle(intent.getStringExtra(KEY_CARD_STYLE));
+            if (!clean.equals(cardStyle)) {
+                cardStyle = clean;
+                if (ed != null) ed.putString(KEY_CARD_STYLE, clean);
+                changed = true;
+            }
+        }
+        if (intent.hasExtra(KEY_DASHBOARD_METRICS)) {
+            String clean = normalizeDashMetrics(intent.getStringExtra(KEY_DASHBOARD_METRICS));
+            if (!clean.equals(dashboardMetrics)) {
+                dashboardMetrics = clean;
+                if (ed != null) ed.putString(KEY_DASHBOARD_METRICS, clean);
+                changed = true;
+            }
+        }
+        if (intent.hasExtra(KEY_DASHBOARD_ICON)) {
+            String clean = normalizeDashIcon(intent.getStringExtra(KEY_DASHBOARD_ICON));
+            if (!clean.equals(dashboardIcon)) {
+                dashboardIcon = clean;
+                if (ed != null) ed.putString(KEY_DASHBOARD_ICON, clean);
+                changed = true;
+            }
+        }
+        if (intent.hasExtra(KEY_ACCENT)) {
+            String clean = normalizeAccent(intent.getStringExtra(KEY_ACCENT));
+            if (!clean.equals(accentKey)) {
+                accentKey = clean;
+                if (ed != null) ed.putString(KEY_ACCENT, clean);
+                changed = true;
+            }
+        }
+        if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
+            boolean center = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
+            if (center != centerCardText) {
+                centerCardText = center;
+                if (ed != null) ed.putBoolean(KEY_CENTER_CARD_TEXT, center);
+                changed = true;
+            }
+        }
+        if (ed != null) {
+            try {
+                ed.apply();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (changed) {
+            log("config bundle applied mode=" + capsuleMode + " style=" + cardStyle
+                    + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
+                    + " accent=" + accentKey + " center=" + centerCardText);
+            invalidateAndPublish();
         }
     }
 
@@ -634,37 +667,28 @@ final class Bridge {
                     String action = intent.getAction();
                     if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                         screenInteractive = false;
+                        // 息屏前补发一帧不带 staleAt 的挂起态，防止锁屏休眠期间因超时被清除，随后彻底零唤醒休眠
+                        if (proxyRunning && activityActive) {
+                            pendingSleepHold = true;
+                            pushedSignature = null;
+                            publish();
+                        }
                         return;
                     }
                     if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                        pendingSleepHold = false;
                         screenInteractive = true;
                         lastCpuSampleElapsed = SystemClock.elapsedRealtime();
                         lastCpuTimeMs = Process.getElapsedCpuTime();
                         backoffUntilElapsed = 0L;
                         pushedSignature = null;
+                        lastPushElapsed = 0L;
                         if (proxyRunning) {
                             publish();
                         }
                         return;
                     }
-                    if (intent.hasExtra(KEY_CAPSULE_MODE)) {
-                        applyCapsuleMode(intent.getStringExtra(KEY_CAPSULE_MODE));
-                    }
-                    if (intent.hasExtra(KEY_CARD_STYLE)) {
-                        applyCardStyle(intent.getStringExtra(KEY_CARD_STYLE));
-                    }
-                    if (intent.hasExtra(KEY_DASHBOARD_METRICS)) {
-                        applyDashboardMetrics(intent.getStringExtra(KEY_DASHBOARD_METRICS));
-                    }
-                    if (intent.hasExtra(KEY_DASHBOARD_ICON)) {
-                        applyDashboardIcon(intent.getStringExtra(KEY_DASHBOARD_ICON));
-                    }
-                    if (intent.hasExtra(KEY_ACCENT)) {
-                        applyAccentKey(intent.getStringExtra(KEY_ACCENT));
-                    }
-                    if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
-                        applyCenterCardText(intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true));
-                    }
+                    applyConfigBundle(intent);
                     if (IslandModule.ACTION_CONFIG.equals(action)) {
                         return;
                     }
@@ -678,6 +702,7 @@ final class Bridge {
                     if (suppressed) {
                         suppressed = false;
                         pushedSignature = null;
+                        lastPushElapsed = 0L;
                         if (proxyRunning) publish();
                     }
                     IslandClient c = client;
@@ -720,7 +745,6 @@ final class Bridge {
             if (service != null) {
                 activeServiceRef = new WeakReference<>(service);
             }
-            lastNotificationId = notificationId;
             Bundle extras = n.extras;
             if (extras == null) return;
             CharSequence t = extras.getCharSequence(Notification.EXTRA_TITLE);
@@ -729,31 +753,43 @@ final class Bridge {
             String text = x != null ? x.toString().trim() : "";
             if (text.isEmpty()) return;
 
-            if (!proxyRunning || proxyStartElapsed <= 0L) {
-                proxyStartElapsed = SystemClock.elapsedRealtime();
-                lastCpuSampleElapsed = proxyStartElapsed;
+            String normTitle = title.isEmpty() ? "FlClash" : title;
+            long nowElapsed = SystemClock.elapsedRealtime();
+            boolean wasRunning = proxyRunning;
+            if (!wasRunning || proxyStartElapsed <= 0L) {
+                proxyStartElapsed = nowElapsed;
+                lastCpuSampleElapsed = nowElapsed;
                 lastCpuTimeMs = Process.getElapsedCpuTime();
             }
+
+            boolean sameRaw = wasRunning
+                    && notificationId == lastNotificationId
+                    && normTitle.equals(lastTitle)
+                    && text.equals(lastText);
+
             proxyRunning = true;
-            lastTitle = title.isEmpty() ? "FlClash" : title;
+            lastNotificationId = notificationId;
+            lastTitle = normTitle;
             lastText = text;
 
-            String actLabel = null;
-            PendingIntent actIntent = null;
-            Notification.Action[] actions = n.actions;
-            if (actions != null) {
-                for (Notification.Action a : actions) {
-                    if (a != null && a.actionIntent != null) {
-                        CharSequence label = a.title;
-                        String s = label != null ? label.toString().trim() : "";
-                        actLabel = s.isEmpty() ? "暂停" : s;
-                        actIntent = a.actionIntent;
-                        break;
+            if (!sameRaw || lastActionIntent == null) {
+                String actLabel = null;
+                PendingIntent actIntent = null;
+                Notification.Action[] actions = n.actions;
+                if (actions != null) {
+                    for (Notification.Action a : actions) {
+                        if (a != null && a.actionIntent != null) {
+                            CharSequence label = a.title;
+                            String s = label != null ? label.toString().trim() : "";
+                            actLabel = s.isEmpty() ? "暂停" : s;
+                            actIntent = a.actionIntent;
+                            break;
+                        }
                     }
                 }
+                lastActionLabel = actLabel;
+                lastActionIntent = actIntent;
             }
-            lastActionLabel = actLabel;
-            lastActionIntent = actIntent;
 
             boolean uiSub = isUiSubscribed();
             if (uiSub) {
@@ -761,6 +797,20 @@ final class Bridge {
             }
             if (!screenInteractive && !uiSub) {
                 return;
+            }
+
+            // 入口级零分配短路：原始通知文本一字未变且仍在保活窗口内时，直接跳过后台线程池派发
+            if (sameRaw && activityActive && !suppressed && !uiSub) {
+                boolean isDash = "dashboard".equals(cardStyle);
+                long curMin = (proxyStartElapsed > 0L && nowElapsed > proxyStartElapsed)
+                        ? ((nowElapsed - proxyStartElapsed) / 60000L) : 0L;
+                long heartbeatWindow = (isDash && "all".equals(dashboardMetrics))
+                        ? IDLE_DASH_ALL_HEARTBEAT_MS
+                        : IDLE_HEARTBEAT_MS;
+                boolean uptimeUnchanged = !isDash || (curMin == lastPushedUptimeMin);
+                if (uptimeUnchanged && (nowElapsed - lastPushElapsed) < heartbeatWindow) {
+                    return;
+                }
             }
             publish();
         } catch (Throwable e) {
@@ -772,17 +822,25 @@ final class Bridge {
         if (service != null && !isForegroundService(service)) {
             return;
         }
+        final boolean wasRunning = proxyRunning;
         proxyRunning = false;
+        pendingSleepHold = false;
         proxyStartElapsed = 0L;
         lastText = "";
         activeServiceRef = null;
         WORK.execute(() -> {
             try {
+                boolean shouldEnd = wasRunning || activityActive;
                 resetPushedState();
                 IslandClient c = client;
-                if (c != null) {
-                    IslandResult r = c.end(CARD_ID);
-                    log("service " + what + " -> end " + r);
+                if (c != null && shouldEnd) {
+                    IslandResult r;
+                    try {
+                        r = c.end(CARD_ID, new Outro(true, "已暂停"));
+                    } catch (Throwable fallback) {
+                        r = c.end(CARD_ID);
+                    }
+                    log("service " + what + " -> end(outro) " + r);
                 }
                 reportStatus(currentStateName(), "", false, false);
             } catch (Throwable e) {
@@ -793,6 +851,8 @@ final class Bridge {
 
     private static void resetPushedState() {
         pushedSignature = null;
+        lastPushElapsed = 0L;
+        lastPushedUptimeMin = -1L;
         activityActive = false;
     }
 
@@ -824,11 +884,15 @@ final class Bridge {
     private static void publishNow() {
         try {
             if (!proxyRunning) return;
-            if (!screenInteractive && !isUiSubscribed()) return;
+            boolean sleepHold = pendingSleepHold;
+            if (sleepHold) {
+                pendingSleepHold = false;
+            }
+            if (!screenInteractive && !sleepHold && !isUiSubscribed()) return;
             IslandClient c = client;
             if (c == null || suppressed || !c.isReady()) return;
             long now = SystemClock.elapsedRealtime();
-            if (now < backoffUntilElapsed) return;
+            if (!sleepHold && now < backoffUntilElapsed) return;
 
             String title = trim(lastTitle, 100);
             String text = trim(lastText, 256);
@@ -865,14 +929,15 @@ final class Bridge {
                 }
             }
 
-            // 紧凑单行与详情仪表盘全字段渲染签名比对：画面一字未变时直接跳过跨进程 IPC
+            // 紧凑单行与详情仪表盘全字段渲染签名比对：画面未变且未到 staleAt 续期节点时跳过跨进程 IPC
             String sig = mode + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
                     + accent + '|' + centerText + '|' + title + '|'
                     + (actionLabel == null ? "" : actionLabel) + '|'
                     + (isDashboard
                     ? (rawUptime + '|' + upTileVal + '|' + downTileVal + '|' + cpuTileVal + '|' + memTileVal)
                     : (upRaw + '|' + downRaw));
-            if (activityActive && sig.equals(pushedSignature)) {
+            if (activityActive && !sleepHold && sig.equals(pushedSignature)
+                    && (now - lastPushElapsed) < IDLE_HEARTBEAT_MS) {
                 return;
             }
 
@@ -942,20 +1007,22 @@ final class Bridge {
                     gc.setImage(cardImg);
                 }
                 if (hasButton) {
-                    gc.addButton(new TextButton(ACTION_BUTTON_ID, trim(actionLabel, 32)));
+                    gc.addButton(new TextButton(ACTION_BUTTON_ID, trim(actionLabel, 32), ButtonStyle.PRIMARY));
                 }
                 builtCard = gc.build();
             }
 
+            // 紧凑单行与详情仪表盘统一绑定 4 套主题强调色
             IslandActivity.Builder builder =
                     new IslandActivity.Builder(CARD_ID, capsule, builtCard)
                             .setPriority(Priority.DEFAULT)
                             .setAlertOnStart(false)
                             .setAlertOnUpdate(false)
-                            .setLandscapeText(trim(rawSubtitle, 64))
+                            .setAccentColor(Icons.dashboardAccentColor(accent))
+                            .setLandscapeText(trim(rawSubtitle, 32))
                             .setContentDescription("网速 " + rawSubtitle);
-            if (isDashboard) {
-                builder.setAccentColor(Icons.dashboardAccentColor(accent));
+            if (screenInteractive && !sleepHold) {
+                builder.setStaleAt(System.currentTimeMillis() + STALE_TIMEOUT_MS);
             }
             int notifId = lastNotificationId;
             if (notifId > 0) {
@@ -974,6 +1041,9 @@ final class Bridge {
             if (r == IslandResult.OK || r.getAccepted()) {
                 activityActive = true;
                 pushedSignature = sig;
+                lastPushElapsed = now;
+                lastPushedUptimeMin = (proxyStartElapsed > 0L && now > proxyStartElapsed)
+                        ? ((now - proxyStartElapsed) / 60000L) : 0L;
             } else if (r == IslandResult.RATE_LIMITED || r == IslandResult.BUSY) {
                 backoffUntilElapsed = now + 600L;
             } else if (r == IslandResult.NO_PERMISSION
