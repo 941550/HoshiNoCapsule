@@ -1,0 +1,307 @@
+package com.hoshinocapsule;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
+
+/**
+ * 云更新：采用标准 JSONObject 解析更新清单，支持更新日志（notes）、SHA-256 完整性校验、
+ * 原子临时文件写入，以及独立后台守护式 Root 静默自更新（覆盖安装后自动重新打开新版界面）。
+ */
+final class UpdateChecker {
+    private static final String TAG = IslandModule.TAG;
+    static final String VERSION_URL = "https://stats.anrui33.cc.cd/update";
+    static final String MSG_STAGED_SELF_UPDATE = "STAGED_ROOT_SELF_UPDATE";
+
+    static final class Result {
+        final String message;
+        final boolean hasUpdate;
+        final int versionCode;
+        final String versionName;
+        final String url;
+        final String notes;
+        final String sha256;
+
+        Result(String message, boolean hasUpdate, int versionCode,
+               String versionName, String url, String notes, String sha256) {
+            this.message = message;
+            this.hasUpdate = hasUpdate;
+            this.versionCode = versionCode;
+            this.versionName = versionName;
+            this.url = url;
+            this.notes = notes;
+            this.sha256 = sha256;
+        }
+    }
+
+    interface Callback {
+        void onResult(Result result);
+    }
+
+    private static final ExecutorService WORK = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "HoshiNoCapsule-update");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private UpdateChecker() {}
+
+    static int currentVersionCode(Context c) {
+        try {
+            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) {
+                return (int) pi.getLongVersionCode();
+            }
+            return pi.versionCode;
+        } catch (Throwable t) {
+            return IslandModule.VERSION_CODE;
+        }
+    }
+
+    /** 后台检查版本信息，结果在主线程回调。 */
+    static void check(Context ctx, Callback cb) {
+        if (VERSION_URL.contains("REPLACE_WITH_YOUR")) {
+            if (cb != null) {
+                cb.onResult(new Result("未配置更新地址", false, 0, "", "", "", ""));
+            }
+            return;
+        }
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final Handler main = new Handler(Looper.getMainLooper());
+        WORK.execute(() -> {
+            Result res;
+            try {
+                JSONObject obj = fetchUpdateJson();
+                int newCode = obj.optInt("versionCode", 0);
+                String newName = obj.optString("versionName", String.valueOf(newCode));
+                String url = obj.optString("url", "").trim();
+                String notes = obj.optString("notes", "").trim();
+                String sha256 = obj.optString("sha256", "").trim();
+                boolean has = newCode > currentVersionCode(app);
+                String msg = has ? ("发现新版本 v" + newName) : "当前已是最新版本（v" + IslandModule.VERSION_NAME + "）";
+                res = new Result(msg, has, newCode, newName, url, notes, sha256);
+            } catch (Throwable t) {
+                Log.i(TAG, "update check err: " + t);
+                res = new Result("检查更新失败：" + t.getMessage(), false, 0, "", "", "", "");
+            }
+            final Result finalRes = res;
+            main.post(() -> {
+                if (cb != null) cb.onResult(finalRes);
+            });
+        });
+    }
+
+    /** 下载新版本 APK 到缓存，校验 ZIP 头与 SHA-256 后优先尝试脱离当前进程的 Root 静默自更新。 */
+    static void download(Context ctx, Result cachedInfo, Callback cb) {
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        final Handler main = new Handler(Looper.getMainLooper());
+        WORK.execute(() -> {
+            HttpURLConnection conn = null;
+            File tmp = new File(app.getCacheDir(), ApkProvider.APK_NAME + ".part");
+            File out = new File(app.getCacheDir(), ApkProvider.APK_NAME);
+            try {
+                String url = (cachedInfo != null && cachedInfo.url != null) ? cachedInfo.url : "";
+                String expectedSha = (cachedInfo != null && cachedInfo.sha256 != null) ? cachedInfo.sha256 : "";
+                int newCode = cachedInfo != null ? cachedInfo.versionCode : 0;
+                String newName = cachedInfo != null ? cachedInfo.versionName : "";
+                if (url.isEmpty()) {
+                    JSONObject obj = fetchUpdateJson();
+                    url = obj.optString("url", "").trim();
+                    expectedSha = obj.optString("sha256", "").trim();
+                    newCode = obj.optInt("versionCode", 0);
+                    newName = obj.optString("versionName", String.valueOf(newCode));
+                }
+                if (url.isEmpty()) {
+                    throw new IllegalStateException("服务器版本清单缺少下载地址 url");
+                }
+
+                conn = openGet(url, 15000, 45000);
+                int status = conn.getResponseCode();
+                if (status != 200) {
+                    throw new IllegalStateException("下载失败（HTTP " + status + "）");
+                }
+
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                long total = 0L;
+                byte[] header = new byte[4];
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream fo = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (total < 4) {
+                            int copy = (int) Math.min(4 - total, n);
+                            System.arraycopy(buf, 0, header, (int) total, copy);
+                        }
+                        fo.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                        total += n;
+                    }
+                    fo.getFD().sync();
+                }
+
+                if (total < 1024 || header[0] != 'P' || header[1] != 'K') {
+                    tmp.delete();
+                    throw new IllegalStateException("下载的文件不是有效的 APK 安装包");
+                }
+
+                String actualSha = toHex(md.digest());
+                if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
+                    tmp.delete();
+                    throw new IllegalStateException("APK SHA-256 校验不一致，已拦截安装");
+                }
+
+                if (out.exists()) out.delete();
+                if (!tmp.renameTo(out)) {
+                    throw new IllegalStateException("写入更新缓存文件失败");
+                }
+
+                install(app, out, newCode, newName, main, cb);
+            } catch (Throwable t) {
+                tmp.delete();
+                final Result err = new Result("更新失败：" + t.getMessage(), false, 0, "", "", "", "");
+                main.post(() -> {
+                    if (cb != null) cb.onResult(err);
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private static JSONObject fetchUpdateJson() throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = openGet(VERSION_URL, 8000, 8000);
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                throw new IllegalStateException("服务器返回 HTTP " + code);
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[2048];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+            }
+            String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            return new JSONObject(body);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static HttpURLConnection openGet(String url, int connectTimeout, int readTimeout) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setInstanceFollowRedirects(true);
+        conn.setConnectTimeout(connectTimeout);
+        conn.setReadTimeout(readTimeout);
+        conn.setRequestProperty("User-Agent", "HoshiNoCapsule/" + IslandModule.VERSION_NAME);
+        conn.setRequestProperty("Accept", "application/json, application/octet-stream, */*");
+        return conn;
+    }
+
+    static boolean openSystemInstaller(Context app) {
+        try {
+            Uri uri = Uri.parse("content://" + ApkProvider.AUTHORITY + "/" + ApkProvider.APK_NAME);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            app.startActivity(i);
+            return true;
+        } catch (Throwable t) {
+            Log.i(TAG, "openSystemInstaller failed: " + t);
+            return false;
+        }
+    }
+
+    private static void install(Context app, File apk, int newCode, String newName,
+                                Handler main, Callback cb) {
+        if (launchDetachedRootSelfUpdate(apk)) {
+            final Result staged = new Result(MSG_STAGED_SELF_UPDATE, true, newCode, newName, "", "", "");
+            main.post(() -> {
+                if (cb != null) cb.onResult(staged);
+            });
+            return;
+        }
+        if (openSystemInstaller(app)) {
+            final Result fallback = new Result("已下载并校验通过，请在弹出的系统安装器中确认安装。",
+                    true, newCode, newName, "", "", "");
+            main.post(() -> {
+                if (cb != null) cb.onResult(fallback);
+            });
+        } else {
+            final Result err = new Result("调起系统安装器失败，请手动下载安装。", false, 0, "", "", "", "");
+            main.post(() -> {
+                if (cb != null) cb.onResult(err);
+            });
+        }
+    }
+
+    /**
+     * Android 覆盖安装自身包名时，PackageManagerService 会强制杀死旧应用进程导致返回桌面。
+     * 这里将已校验的 APK 写入 `/data/local/tmp` 并派生脱离当前进程的后台 Root 脚本：
+     * 执行流式 `pm install -S <size> -r -d` 并在安装完成后自动通过 `am start` 重新打开新版主界面。
+     */
+    private static boolean launchDetachedRootSelfUpdate(File apk) {
+        long len = apk.length();
+        if (len <= 0) return false;
+        final String tmpApk = "/data/local/tmp/hoshi_self_update.apk";
+        final String script =
+                "cat > " + tmpApk + " && chmod 600 " + tmpApk + " && "
+                        + "(nohup sh -c '"
+                        + "pm install -S " + len + " -r -d < " + tmpApk + " >/dev/null 2>&1; "
+                        + "CODE=$?; "
+                        + "rm -f " + tmpApk + "; "
+                        + "if [ $CODE -eq 0 ]; then "
+                        + "sleep 0.45; "
+                        + "am start -n " + IslandModule.PACKAGE + "/.MainActivity --ez just_updated true >/dev/null 2>&1; "
+                        + "fi"
+                        + "' >/dev/null 2>&1 </dev/null &)";
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", script});
+            try (FileInputStream fis = new FileInputStream(apk);
+                 java.io.OutputStream os = p.getOutputStream()) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                }
+                os.flush();
+            }
+            int code = p.waitFor();
+            Log.i(TAG, "detached root self-update staged -> code=" + code);
+            return code == 0;
+        } catch (Throwable t) {
+            Log.i(TAG, "detached root self-update failed: " + t);
+            return false;
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        }
+        return sb.toString();
+    }
+}

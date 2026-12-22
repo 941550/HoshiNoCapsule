@@ -1,0 +1,747 @@
+package com.hoshinocapsule;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** 界面配色、定制圆角弹窗与复用组件库。 */
+final class Ui {
+    static final String[] ACCENT_KEYS = {"blue", "violet", "cyan", "pink"};
+    static final String[] ACCENT_NAMES = {"星河蓝（默认）", "星云紫", "极光青", "樱花粉"};
+    private static final int[] ACCENT_LIGHT = {0xFF4C6DF7, 0xFF7C3AED, 0xFF0284C7, 0xFFDB2777};
+    private static final int[] ACCENT_DARK = {0xFF7C93FF, 0xFFA78BFA, 0xFF38BDF8, 0xFFF472B6};
+
+    static final String[] CAPSULE_KEYS = {"down", "both", "up"};
+    static final String[] CAPSULE_NAMES = {"下载速率", "上传 + 下载速率", "上传速率"};
+    static final String[] CAPSULE_PREVIEWS = {"↓ 3.3KB", "↑ 1.5KB   ↓ 3.3KB", "↑ 1.5KB"};
+
+    static final String[] CARD_STYLE_KEYS = {"compact", "dashboard"};
+    static final String[] CARD_STYLE_NAMES = {"紧凑单行", "详情仪表盘"};
+
+    static final String[] DASH_METRIC_KEYS = {"all", "both"};
+    static final String[] DASH_METRIC_NAMES = {"全部显示", "上传 + 下载"};
+    static final String[] DASH_METRIC_PREVIEWS = {
+            "上传 · 下载 · CPU · 内存",
+            "↑ 上传 · ↓ 下载"
+    };
+
+    static final String[] DASH_ICON_KEYS = {"star", "flow", "app"};
+    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "极光双流", "应用图标"};
+
+    private static final int[] BG1_LIGHT = {0xFFF4E9FC, 0xFFF2EAFF, 0xFFE8F5FE, 0xFFFFEAF3};
+    private static final int[] BG2_LIGHT = {0xFFFDE9F1, 0xFFEAE5FF, 0xFFEAFBF6, 0xFFFCE7F6};
+    private static final int[] BG1_DARK = {0xFF15131C, 0xFF171322, 0xFF111921, 0xFF1E131A};
+    private static final int[] BG2_DARK = {0xFF1E1726, 0xFF211830, 0xFF14212A, 0xFF271621};
+
+    interface OptionCallback {
+        void onSelect(int index);
+    }
+
+    final boolean dark;
+    final boolean coui;
+    final int bg1, bg2, card, chip, text, sub, accent, accentFill, accentSoft, accentBorder, divider, tile;
+    final float radius;
+    final String mode;
+    final String style;
+    final String accentKey;
+
+    Ui(Context c) {
+        SharedPreferences p = c.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        mode = p.getString("mode", "system");
+        boolean sysDark = (c.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        dark = "dark".equals(mode) || ("system".equals(mode) && sysDark);
+        style = p.getString("style", "miux");
+        coui = "coui".equals(style);
+        accentKey = p.getString("accent", "blue");
+        radius = dp(c, coui ? 14 : 24);
+
+        int accentIdx = accentIndex(accentKey);
+        accentFill = ACCENT_LIGHT[accentIdx];
+        if (dark) {
+            bg1 = BG1_DARK[accentIdx];
+            bg2 = BG2_DARK[accentIdx];
+            card = coui ? 0xFF201F29 : 0xFF24222E;
+            chip = 0xFF2F2D3C;
+            text = 0xFFF2F2F6;
+            sub = 0xFFA6A6B0;
+            accent = ACCENT_DARK[accentIdx];
+            accentSoft = withAlpha(ACCENT_DARK[accentIdx], 0x26);
+            accentBorder = withAlpha(ACCENT_DARK[accentIdx], 0x55);
+            divider = 0x1FFFFFFF;
+            tile = 0xFF2B4C99;
+        } else {
+            bg1 = BG1_LIGHT[accentIdx];
+            bg2 = BG2_LIGHT[accentIdx];
+            card = 0xFFFFFFFF;
+            chip = 0xFFF5F3FA;
+            text = 0xFF17171A;
+            sub = 0xFF6E6E73;
+            accent = ACCENT_LIGHT[accentIdx];
+            accentSoft = withAlpha(ACCENT_LIGHT[accentIdx], 0x18);
+            accentBorder = withAlpha(ACCENT_LIGHT[accentIdx], 0x42);
+            divider = 0x14000000;
+            tile = 0xFFBBD9F7;
+        }
+    }
+
+    private static int withAlpha(int rgb, int alpha) {
+        return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
+    }
+
+    static int accentIndex(String key) {
+        for (int i = 0; i < ACCENT_KEYS.length; i++) {
+            if (ACCENT_KEYS[i].equals(key)) return i;
+        }
+        return 0;
+    }
+
+    static int previewAccentColor(String key, boolean dark) {
+        int idx = accentIndex(key);
+        return dark ? ACCENT_DARK[idx] : ACCENT_LIGHT[idx];
+    }
+
+    String accentDisplayName() {
+        return ACCENT_NAMES[accentIndex(accentKey)];
+    }
+
+    String signature() {
+        return mode + "|" + (dark ? "dark" : "light") + "|" + style + "|" + accentKey;
+    }
+
+    int activityThemeRes() {
+        return dark
+                ? android.R.style.Theme_DeviceDefault_NoActionBar
+                : android.R.style.Theme_DeviceDefault_Light_NoActionBar;
+    }
+
+    static int dp(Context c, float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
+                c.getResources().getDisplayMetrics());
+    }
+
+    static String getMode(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("mode", "system");
+    }
+
+    static void setMode(Context c, String mode) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("mode", mode).apply();
+    }
+
+    static String getStyle(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("style", "miux");
+    }
+
+    static void setStyle(Context c, String style) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("style", style).apply();
+    }
+
+    static String getAccent(Context c) {
+        String a = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("accent", "blue");
+        for (String k : ACCENT_KEYS) {
+            if (k.equals(a)) return a;
+        }
+        return "blue";
+    }
+
+    static void setAccent(Context c, String accent) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("accent", accent).apply();
+        broadcastIslandConfig(c);
+    }
+
+    static String getCapsuleMode(Context c) {
+        String m = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("capsule_mode", "both");
+        if ("down".equals(m) || "up".equals(m) || "both".equals(m)) return m;
+        return "both";
+    }
+
+    static void setCapsuleMode(Context c, String capsuleMode) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("capsule_mode", capsuleMode)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static String getCardStyle(Context c) {
+        String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("card_style", "compact");
+        return "dashboard".equals(s) ? "dashboard" : "compact";
+    }
+
+    static void setCardStyle(Context c, String cardStyle) {
+        String clean = "dashboard".equals(cardStyle) ? "dashboard" : "compact";
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("card_style", clean)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static String normalizeDashMetrics(String m) {
+        return "both".equals(m) ? "both" : "all";
+    }
+
+    static String getDashboardMetrics(Context c) {
+        String m = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("dashboard_metrics", "all");
+        return normalizeDashMetrics(m);
+    }
+
+    static void setDashboardMetrics(Context c, String metrics) {
+        String clean = normalizeDashMetrics(metrics);
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("dashboard_metrics", clean)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static String normalizeDashIcon(String s) {
+        if ("flow".equals(s) || "app".equals(s) || "star".equals(s)) {
+            return s;
+        }
+        return "star";
+    }
+
+    static String getDashboardIcon(Context c) {
+        String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("dashboard_icon", "star");
+        return normalizeDashIcon(s);
+    }
+
+    static void setDashboardIcon(Context c, String iconStyle) {
+        String clean = normalizeDashIcon(iconStyle);
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("dashboard_icon", clean)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static boolean isCenterCardText(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getBoolean("center_card_text", true);
+    }
+
+    static void setCenterCardText(Context c, boolean center) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("center_card_text", center)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static void broadcastIslandConfig(Context c) {
+        try {
+            Intent i = new Intent(IslandModule.ACTION_CONFIG);
+            i.setPackage(IslandModule.FLCLASH);
+            i.putExtra("capsule_mode", getCapsuleMode(c));
+            i.putExtra("card_style", getCardStyle(c));
+            i.putExtra("dashboard_metrics", getDashboardMetrics(c));
+            i.putExtra("dashboard_icon", getDashboardIcon(c));
+            i.putExtra("accent_key", getAccent(c));
+            i.putExtra("center_card_text", isCenterCardText(c));
+            c.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 绘制高清抗锯齿单选圆环图标（选中态带实心主题色圆心，未选中态为柔和灰环）。 */
+    BitmapDrawable radioIcon(Context c, boolean selected) {
+        int px = dp(c, 22);
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float cx = px / 2f;
+        float stroke = Math.max(2f, px * 0.095f);
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(stroke);
+        p.setColor(selected ? accent : (dark ? 0x66FFFFFF : 0x5517171A));
+        cv.drawCircle(cx, cx, cx - stroke, p);
+
+        if (selected) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(accent);
+            cv.drawCircle(cx, cx, px * 0.24f, p);
+        }
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
+
+    void setupStatusBar(Activity act) {
+        if (Build.VERSION.SDK_INT >= 23) {
+            act.getWindow().setStatusBarColor(Color.TRANSPARENT);
+            act.getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            int flags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (!dark && Build.VERSION.SDK_INT >= 26) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            act.getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    static void applySystemBarsPadding(ScrollView scroll) {
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+    }
+
+    GradientDrawable bg() {
+        return new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{bg1, bg2});
+    }
+
+    GradientDrawable cardBg(Context c) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(radius);
+        g.setColor(card);
+        if (coui) {
+            g.setStroke(Math.max(1, dp(c, 0.8f)), dark ? 0x1EFFFFFF : 0x10000000);
+        }
+        return g;
+    }
+
+    GradientDrawable chipBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(radius);
+        g.setColor(chip);
+        return g;
+    }
+
+    GradientDrawable topCircleBg(Context c) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(c, 20));
+        g.setColor(dark ? 0xFF282634 : 0xF7FFFFFF);
+        g.setStroke(Math.max(1, dp(c, 0.8f)), dark ? 0x24FFFFFF : 0x12383050);
+        return g;
+    }
+
+    ImageView topIconButton(Context c, String desc, android.graphics.drawable.Drawable icon,
+                            View.OnClickListener click) {
+        ImageView iv = new ImageView(c);
+        iv.setImageDrawable(icon);
+        iv.setContentDescription(desc);
+        iv.setBackground(topCircleBg(c));
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int size = dp(c, 40);
+        int pad = dp(c, 10);
+        iv.setPadding(pad, pad, pad, pad);
+        iv.setOnClickListener(click);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        return iv;
+    }
+
+    int topIconColor() {
+        return dark ? 0xFFEAEAF2 : 0xFF383A48;
+    }
+
+    GradientDrawable roundRing(int fillColor, float r, int strokeWidth, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(r);
+        g.setColor(fillColor);
+        if (strokeWidth > 0) {
+            g.setStroke(strokeWidth, strokeColor);
+        }
+        return g;
+    }
+
+    GradientDrawable glass(Context c, float r) {
+        if (coui) {
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(dp(c, 14));
+            g.setColor(card);
+            g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x26FFFFFF : 0x14000000);
+            return g;
+        }
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                dark ? new int[]{0x33FFFFFF, 0x14FFFFFF} : new int[]{0xE6FFFFFF, 0xB0FFFFFF});
+        g.setCornerRadius(r);
+        g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x2EFFFFFF : 0x80FFFFFF);
+        return g;
+    }
+
+    TextView text(Context c, CharSequence s, float sp, int color, boolean bold) {
+        TextView tv = new TextView(c);
+        tv.setText(s);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTextColor(color);
+        if (bold) tv.getPaint().setFakeBoldText(true);
+        return tv;
+    }
+
+    TextView sectionTitle(Context c, String s) {
+        TextView tv = text(c, s, coui ? 18f : 20f, text, true);
+        tv.setPadding(dp(c, 4), dp(c, 20), 0, dp(c, 10));
+        return tv;
+    }
+
+    LinearLayout card(Context c) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(c, coui ? 14 : 16);
+        box.setPadding(p, p, p, p);
+        box.setBackground(cardBg(c));
+        box.setLayoutParams(lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0, 0));
+        return box;
+    }
+
+    View dividerView(Context c) {
+        View line = new View(c);
+        line.setBackgroundColor(divider);
+        line.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 0.6f))));
+        return line;
+    }
+
+    View primaryButton(Context c, String label, View.OnClickListener click) {
+        TextView b = new TextView(c);
+        b.setText(label);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        b.setTextColor(accent);
+        b.getPaint().setFakeBoldText(true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(0, dp(c, 15), 0, dp(c, 15));
+        b.setBackground(glass(c, radius + dp(c, 12)));
+        if (!coui) {
+            b.setElevation(dp(c, 1.5f));
+        }
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    // ─────────────────────── 定制圆角弹窗系统（替代原生 AlertDialog） ───────────────────────
+
+    private Dialog createBaseDialog(Activity act, LinearLayout contentBox, boolean cancelable) {
+        final Dialog dialog = new Dialog(act);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(cancelable);
+
+        FrameLayout outer = new FrameLayout(act);
+        int margin = dp(act, 22);
+        outer.setPadding(margin, margin, margin, margin);
+        if (cancelable) {
+            outer.setOnClickListener(v -> dialog.dismiss());
+        }
+
+        float dlgRadius = dp(act, coui ? 20 : 28);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(act, 22);
+        contentBox.setPadding(pad, dp(act, 24), pad, pad);
+        contentBox.setBackground(roundRing(card, dlgRadius,
+                Math.max(1, dp(act, 0.8f)), dark ? 0x24FFFFFF : 0x10000000));
+        contentBox.setClickable(true);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        outer.addView(contentBox, lp);
+
+        dialog.setContentView(outer);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(dark ? 0.64f : 0.42f);
+        }
+
+        contentBox.setAlpha(0f);
+        contentBox.setScaleX(0.95f);
+        contentBox.setScaleY(0.95f);
+        contentBox.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(170L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        return dialog;
+    }
+
+    private TextView dialogPillButton(Context c, String label, int mode, View.OnClickListener click) {
+        TextView btn = new TextView(c);
+        btn.setText(label);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        btn.getPaint().setFakeBoldText(true);
+        btn.setGravity(Gravity.CENTER);
+        int hPad = dp(c, 16);
+        int vPad = dp(c, 13);
+        btn.setPadding(hPad, vPad, hPad, vPad);
+
+        float pillRadius = dp(c, coui ? 14 : 24);
+        int bgColor;
+        int fgColor;
+        if (mode == 2) {
+            bgColor = accentFill;
+            fgColor = 0xFFFFFFFF;
+        } else if (mode == 1) {
+            bgColor = accentSoft;
+            fgColor = accent;
+        } else {
+            bgColor = chip;
+            fgColor = sub;
+        }
+        btn.setTextColor(fgColor);
+        btn.setBackground(roundRing(bgColor, pillRadius, 0, 0));
+        btn.setOnClickListener(click);
+        return btn;
+    }
+
+    Dialog showInfoDialog(Activity act, String titleStr, String messageStr,
+                          String btnLabel, Runnable onConfirm) {
+        LinearLayout box = new LinearLayout(act);
+        final Dialog dialog = createBaseDialog(act, box, true);
+
+        TextView title = text(act, titleStr, 19f, text, true);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView msg = text(act, messageStr, 14.5f, sub, false);
+        msg.setGravity(Gravity.CENTER);
+        msg.setLineSpacing(0, 1.3f);
+        box.addView(msg, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 12), dp(act, 22)));
+
+        TextView okBtn = dialogPillButton(act, btnLabel == null ? "知道了" : btnLabel, 1, v -> {
+            dialog.dismiss();
+            if (onConfirm != null) onConfirm.run();
+        });
+        box.addView(okBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        dialog.show();
+        return dialog;
+    }
+
+    Dialog showConfirmDialog(Activity act, String titleStr, String subtitleStr, String detailNotes,
+                             String negLabel, String posLabel, Runnable onPositive) {
+        LinearLayout box = new LinearLayout(act);
+        final Dialog dialog = createBaseDialog(act, box, true);
+
+        TextView title = text(act, titleStr, 19f, text, true);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (subtitleStr != null && !subtitleStr.isEmpty()) {
+            TextView subTv = text(act, subtitleStr, 13.5f, sub, false);
+            subTv.setGravity(Gravity.CENTER);
+            subTv.setLineSpacing(0, 1.25f);
+            box.addView(subTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 8), 0));
+        }
+
+        if (detailNotes != null && !detailNotes.isEmpty()) {
+            ScrollView noteScroll = new ScrollView(act);
+            int notePad = dp(act, 14);
+            noteScroll.setPadding(notePad, dp(act, 12), notePad, dp(act, 12));
+            noteScroll.setBackground(roundRing(chip, dp(act, coui ? 12 : 16), 0, 0));
+            TextView noteTv = text(act, detailNotes, 13.5f, text, false);
+            noteTv.setLineSpacing(0, 1.32f);
+            noteScroll.addView(noteTv);
+            box.addView(noteScroll, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 14), 0));
+        }
+
+        LinearLayout btnRow = new LinearLayout(act);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView cancelBtn = dialogPillButton(act, negLabel == null ? "稍后" : negLabel, 0,
+                v -> dialog.dismiss());
+        TextView confirmBtn = dialogPillButton(act, posLabel == null ? "确定" : posLabel, 2, v -> {
+            dialog.dismiss();
+            if (onPositive != null) onPositive.run();
+        });
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        leftLp.rightMargin = dp(act, 10);
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        btnRow.addView(cancelBtn, leftLp);
+        btnRow.addView(confirmBtn, rightLp);
+        box.addView(btnRow, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 20), 0));
+
+        dialog.show();
+        return dialog;
+    }
+
+    Dialog showOptionsDialog(Activity act, String titleStr, String subtitleStr,
+                             String[] titles, String[] descs, int recommendedIdx,
+                             OptionCallback cb) {
+        LinearLayout box = new LinearLayout(act);
+        final Dialog dialog = createBaseDialog(act, box, true);
+
+        TextView title = text(act, titleStr, 19f, text, true);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (subtitleStr != null && !subtitleStr.isEmpty()) {
+            TextView subTv = text(act, subtitleStr, 12.5f, sub, false);
+            subTv.setGravity(Gravity.CENTER);
+            box.addView(subTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 6), dp(act, 8)));
+        }
+
+        float itemRadius = dp(act, coui ? 13 : 18);
+        for (int i = 0; i < titles.length; i++) {
+            final int idx = i;
+            boolean rec = (i == recommendedIdx);
+
+            LinearLayout item = new LinearLayout(act);
+            item.setOrientation(LinearLayout.VERTICAL);
+            int ipH = dp(act, 16);
+            int ipV = dp(act, 13);
+            item.setPadding(ipH, ipV, ipH, ipV);
+            item.setBackground(rec
+                    ? roundRing(accentSoft, itemRadius, Math.max(1, dp(act, 1f)), accentBorder)
+                    : roundRing(chip, itemRadius, 0, 0));
+
+            LinearLayout head = new LinearLayout(act);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView t = text(act, titles[i], 15.5f, rec ? accent : text, true);
+            head.addView(t, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (rec) {
+                TextView badge = text(act, "推荐", 11f, 0xFFFFFFFF, true);
+                badge.setPadding(dp(act, 8), dp(act, 2), dp(act, 8), dp(act, 2));
+                badge.setBackground(roundRing(accentFill, dp(act, 10), 0, 0));
+                head.addView(badge);
+            }
+            item.addView(head);
+
+            if (descs != null && i < descs.length && descs[i] != null) {
+                TextView d = text(act, descs[i], 12f, sub, false);
+                d.setPadding(0, dp(act, 4), 0, 0);
+                item.addView(d);
+            }
+
+            item.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (cb != null) cb.onSelect(idx);
+            });
+            box.addView(item, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 10), 0));
+        }
+
+        TextView cancelBtn = dialogPillButton(act, "取消", 0, v -> dialog.dismiss());
+        box.addView(cancelBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 16), 0));
+
+        dialog.show();
+        return dialog;
+    }
+
+    Dialog showLoadingDialog(Activity act, String titleStr, String messageStr) {
+        LinearLayout box = new LinearLayout(act);
+        final Dialog dialog = createBaseDialog(act, box, false);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        ProgressBar pb = new ProgressBar(act);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+        }
+        int pSize = dp(act, 36);
+        box.addView(pb, new LinearLayout.LayoutParams(pSize, pSize));
+
+        TextView title = text(act, titleStr, 17f, text, true);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 14), 0));
+
+        if (messageStr != null && !messageStr.isEmpty()) {
+            TextView msg = text(act, messageStr, 13f, sub, false);
+            msg.setGravity(Gravity.CENTER);
+            msg.setLineSpacing(0, 1.25f);
+            box.addView(msg, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 6), dp(act, 4)));
+        }
+
+        dialog.show();
+        return dialog;
+    }
+
+    static String versionOf(Context c, String pkg) {
+        try {
+            PackageInfo info = c.getPackageManager().getPackageInfo(pkg, 0);
+            return info.versionName;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static LinearLayout.LayoutParams half(Context c, boolean rightGap) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (rightGap) {
+            p.rightMargin = dp(c, 8);
+        }
+        return p;
+    }
+
+    static LinearLayout.LayoutParams equalCol(Context c, boolean rightGap) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (rightGap) {
+            p.rightMargin = dp(c, 8);
+        }
+        return p;
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h) {
+        return new LinearLayout.LayoutParams(w, h);
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h, int top, int bottom) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.topMargin = top;
+        p.bottomMargin = bottom;
+        return p;
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h, int top, int bottom, float weight) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
+        p.topMargin = top;
+        p.bottomMargin = bottom;
+        return p;
+    }
+}
