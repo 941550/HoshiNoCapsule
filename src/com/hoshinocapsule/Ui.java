@@ -26,30 +26,36 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** 界面配色、定制圆角弹窗与复用组件库。 */
+/** 界面配色、悬浮圆角下拉菜单、定制圆角弹窗与复用组件库。 */
 final class Ui {
     static final String[] ACCENT_KEYS = {"blue", "violet", "cyan", "pink"};
     static final String[] ACCENT_NAMES = {"星河蓝（默认）", "星云紫", "极光青", "樱花粉"};
     private static final int[] ACCENT_LIGHT = {0xFF4C6DF7, 0xFF7C3AED, 0xFF0284C7, 0xFFDB2777};
     private static final int[] ACCENT_DARK = {0xFF7C93FF, 0xFFA78BFA, 0xFF38BDF8, 0xFFF472B6};
 
+    static final String[] MODE_KEYS = {"system", "light", "dark"};
+    static final String[] MODE_NAMES = {"跟随系统", "浅色", "深色"};
+
+    static final String[] STYLE_KEYS = {"miux", "coui"};
+    static final String[] STYLE_NAMES = {"Miux（大圆角）", "COUI（紧凑）"};
+
     static final String[] CAPSULE_KEYS = {"down", "both", "up"};
     static final String[] CAPSULE_NAMES = {"下载速率", "上传 + 下载速率", "上传速率"};
-    static final String[] CAPSULE_PREVIEWS = {"↓ 3.3KB", "↑ 1.5KB   ↓ 3.3KB", "↑ 1.5KB"};
 
     static final String[] CARD_STYLE_KEYS = {"compact", "dashboard"};
     static final String[] CARD_STYLE_NAMES = {"紧凑单行", "详情仪表盘"};
 
     static final String[] DASH_METRIC_KEYS = {"all", "both"};
     static final String[] DASH_METRIC_NAMES = {"全部显示", "上传 + 下载"};
-    static final String[] DASH_METRIC_PREVIEWS = {
-            "上传 · 下载 · CPU · 内存",
-            "↑ 上传 · ↓ 下载"
+    static final String[] DASH_METRIC_POPUP_NAMES = {
+            "全部显示（含 CPU · 内存）",
+            "上传 + 下载"
     };
 
     static final String[] DASH_ICON_KEYS = {"star", "flow", "neko", "vortex", "app"};
@@ -105,7 +111,7 @@ final class Ui {
             text = 0xFFF2F2F6;
             sub = 0xFFA6A6B0;
             accent = ACCENT_DARK[accentIdx];
-            accentSoft = withAlpha(ACCENT_DARK[accentIdx], 0x26);
+            accentSoft = withAlpha(ACCENT_DARK[accentIdx], 0x28);
             accentBorder = withAlpha(ACCENT_DARK[accentIdx], 0x55);
             divider = 0x1FFFFFFF;
             tile = 0xFF2B4C99;
@@ -117,7 +123,7 @@ final class Ui {
             text = 0xFF17171A;
             sub = 0xFF6E6E73;
             accent = ACCENT_LIGHT[accentIdx];
-            accentSoft = withAlpha(ACCENT_LIGHT[accentIdx], 0x18);
+            accentSoft = withAlpha(ACCENT_LIGHT[accentIdx], 0x1A);
             accentBorder = withAlpha(ACCENT_LIGHT[accentIdx], 0x42);
             divider = 0x14000000;
             tile = 0xFFBBD9F7;
@@ -128,11 +134,16 @@ final class Ui {
         return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
     }
 
-    static int accentIndex(String key) {
-        for (int i = 0; i < ACCENT_KEYS.length; i++) {
-            if (ACCENT_KEYS[i].equals(key)) return i;
+    static int indexOfKey(String[] keys, String target) {
+        if (keys == null || target == null) return 0;
+        for (int i = 0; i < keys.length; i++) {
+            if (target.equals(keys[i])) return i;
         }
         return 0;
+    }
+
+    static int accentIndex(String key) {
+        return indexOfKey(ACCENT_KEYS, key);
     }
 
     static int previewAccentColor(String key, boolean dark) {
@@ -160,7 +171,9 @@ final class Ui {
     }
 
     static String getMode(Context c) {
-        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("mode", "system");
+        String m = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("mode", "system");
+        if ("light".equals(m) || "dark".equals(m) || "system".equals(m)) return m;
+        return "system";
     }
 
     static void setMode(Context c, String mode) {
@@ -168,7 +181,8 @@ final class Ui {
     }
 
     static String getStyle(Context c) {
-        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("style", "miux");
+        String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("style", "miux");
+        return "coui".equals(s) ? "coui" : "miux";
     }
 
     static void setStyle(Context c, String style) {
@@ -339,28 +353,6 @@ final class Ui {
         }
     }
 
-    /** 绘制高清抗锯齿单选圆环图标（选中态带实心主题色圆心，未选中态为柔和灰环）。 */
-    BitmapDrawable radioIcon(Context c, boolean selected) {
-        int px = dp(c, 22);
-        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(bmp);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float cx = px / 2f;
-        float stroke = Math.max(2f, px * 0.095f);
-
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(stroke);
-        p.setColor(selected ? accent : (dark ? 0x66FFFFFF : 0x5517171A));
-        cv.drawCircle(cx, cx, cx - stroke, p);
-
-        if (selected) {
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(accent);
-            cv.drawCircle(cx, cx, px * 0.24f, p);
-        }
-        return new BitmapDrawable(c.getResources(), bmp);
-    }
-
     void setupStatusBar(Activity act) {
         if (Build.VERSION.SDK_INT >= 23) {
             act.getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -473,8 +465,8 @@ final class Ui {
     }
 
     TextView sectionTitle(Context c, String s) {
-        TextView tv = text(c, s, coui ? 18f : 20f, text, true);
-        tv.setPadding(dp(c, 4), dp(c, 20), 0, dp(c, 10));
+        TextView tv = text(c, s, coui ? 14f : 14.5f, sub, true);
+        tv.setPadding(dp(c, 6), dp(c, 18), 0, dp(c, 8));
         return tv;
     }
 
@@ -483,6 +475,19 @@ final class Ui {
         box.setOrientation(LinearLayout.VERTICAL);
         int p = dp(c, coui ? 14 : 16);
         box.setPadding(p, p, p, p);
+        box.setBackground(cardBg(c));
+        box.setLayoutParams(lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0, 0));
+        return box;
+    }
+
+    /** 紧凑分组列表卡片（用于单行下拉选择器与紧凑开关组合，行间自然呼吸不松散）。 */
+    LinearLayout groupCard(Context c) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pH = dp(c, coui ? 14 : 16);
+        int pV = dp(c, 4);
+        box.setPadding(pH, pV, pH, pV);
         box.setBackground(cardBg(c));
         box.setLayoutParams(lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 0, 0));
@@ -511,6 +516,129 @@ final class Ui {
         }
         b.setOnClickListener(click);
         return b;
+    }
+
+    // ─────────────────────── 悬浮圆角弹出选择菜单（对齐星流原生单行下拉菜单视觉） ───────────────────────
+
+    /**
+     * 在单行设置项右下方（底部空间不足时自动上翻）弹出高质感圆角悬浮菜单，选中项带内嵌胶囊高亮底色。
+     */
+    PopupWindow showDropdownPopup(Context ctx, final View anchorRow,
+                                  String[] options, int selectedIdx,
+                                  final OptionCallback cb) {
+        if (options == null || options.length == 0 || anchorRow == null) {
+            return null;
+        }
+        final int shadowPad = dp(ctx, 10);
+        FrameLayout outer = new FrameLayout(ctx);
+        outer.setPadding(shadowPad, shadowPad, shadowPad, shadowPad);
+        outer.setClipToPadding(false);
+        outer.setClipChildren(false);
+
+        LinearLayout menuCard = new LinearLayout(ctx);
+        menuCard.setOrientation(LinearLayout.VERTICAL);
+        int innerPad = dp(ctx, 7);
+        menuCard.setPadding(innerPad, innerPad, innerPad, innerPad);
+
+        int menuSurface = dark ? 0xFF191A22 : 0xFFFFFFFF;
+        int menuBorder = dark ? 0x2AFFFFFF : 0x14000000;
+        float menuRadius = dp(ctx, coui ? 16 : 22);
+        menuCard.setBackground(roundRing(menuSurface, menuRadius, Math.max(1, dp(ctx, 0.9f)), menuBorder));
+        if (Build.VERSION.SDK_INT >= 21) {
+            menuCard.setElevation(dp(ctx, 14));
+        }
+
+        // 根据最长选项文字动态计算舒适菜单宽度（最小 178dp，避免折行或过窄）
+        Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        measurePaint.setTextSize(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, 15.5f, ctx.getResources().getDisplayMetrics()));
+        measurePaint.setFakeBoldText(true);
+        float maxTextW = 0f;
+        for (String opt : options) {
+            if (opt != null) {
+                float w = measurePaint.measureText(opt);
+                if (w > maxTextW) maxTextW = w;
+            }
+        }
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int targetMenuW = Math.min(
+                screenW - dp(ctx, 40),
+                Math.max(dp(ctx, 178), Math.round(maxTextW) + dp(ctx, 50)));
+
+        final PopupWindow popup = new PopupWindow(
+                outer,
+                targetMenuW + shadowPad * 2,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                true);
+        popup.setOutsideTouchable(true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+
+        float itemRadius = dp(ctx, coui ? 11 : 15);
+        int itemPadH = dp(ctx, 15);
+        int itemPadV = dp(ctx, 11.5f);
+
+        for (int i = 0; i < options.length; i++) {
+            final int idx = i;
+            boolean sel = (i == selectedIdx);
+            TextView item = text(ctx, options[i], 15.5f, sel ? accent : text, sel);
+            item.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
+            item.setSingleLine(true);
+            if (sel) {
+                item.setBackground(roundRing(accentSoft, itemRadius, 0, 0));
+            }
+            item.setOnClickListener(v -> {
+                popup.dismiss();
+                if (cb != null) cb.onSelect(idx);
+            });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                ilp.topMargin = dp(ctx, 2);
+            }
+            menuCard.addView(item, ilp);
+        }
+
+        outer.addView(menuCard, new FrameLayout.LayoutParams(
+                targetMenuW, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        // 展开期间高亮当前行，收起后平滑恢复
+        final android.graphics.drawable.Drawable prevBg = anchorRow.getBackground();
+        anchorRow.setBackground(roundRing(
+                dark ? 0x16FFFFFF : 0x09000000, dp(ctx, 12), 0, 0));
+        popup.setOnDismissListener(() -> anchorRow.setBackground(prevBg));
+
+        outer.measure(
+                View.MeasureSpec.makeMeasureSpec(targetMenuW + shadowPad * 2, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int popupH = outer.getMeasuredHeight();
+        int popupW = targetMenuW + shadowPad * 2;
+
+        int[] loc = new int[2];
+        anchorRow.getLocationOnScreen(loc);
+        int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+        boolean flipUp = (loc[1] + anchorRow.getHeight() + popupH - shadowPad > screenH - dp(ctx, 42));
+
+        int xOff = anchorRow.getWidth() - popupW + shadowPad;
+        int yOff = flipUp
+                ? -(anchorRow.getHeight() + popupH - shadowPad)
+                : (-shadowPad + dp(ctx, 2));
+
+        menuCard.setPivotX(targetMenuW * 0.85f);
+        menuCard.setPivotY(flipUp ? Math.max(1, popupH - shadowPad * 2) : 0f);
+        menuCard.setAlpha(0f);
+        menuCard.setScaleX(0.92f);
+        menuCard.setScaleY(0.92f);
+
+        popup.showAsDropDown(anchorRow, xOff, yOff);
+        menuCard.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(145L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        return popup;
     }
 
     // ─────────────────────── 定制圆角弹窗系统（替代原生 AlertDialog） ───────────────────────

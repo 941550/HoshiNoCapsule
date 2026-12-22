@@ -490,4 +490,24 @@ final class Icons {
 
         return new BitmapDrawable(c.getResources(), bmp);
     }
+
+    /** 单行下拉选择器右侧上下双折线展开箭头（⌃ + ⌄）。 */
+    static BitmapDrawable unfoldMore(Context c, int color, int px) {
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        float s = px / 24f;
+        Paint p = strokePaint(color, s);
+
+        Path path = new Path();
+        path.moveTo(7.8f * s, 9.2f * s);
+        path.lineTo(12.0f * s, 4.9f * s);
+        path.lineTo(16.2f * s, 9.2f * s);
+
+        path.moveTo(7.8f * s, 14.8f * s);
+        path.lineTo(12.0f * s, 19.1f * s);
+        path.lineTo(16.2f * s, 14.8f * s);
+        cv.drawPath(path, p);
+
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
 }
