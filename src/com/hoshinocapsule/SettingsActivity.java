@@ -1,16 +1,21 @@
 package com.hoshinocapsule;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.CompoundButton;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -19,13 +24,18 @@ import android.widget.TextView;
  * - 星河岛展开卡片样式（紧凑单行 / 详情仪表盘、显示内容二选一）
  * - 胶囊速率模式
  * - 胶囊与卡片图标（内置实时星河岛收起态胶囊 + 展开大卡片联动预览台 & 可视化图标画廊卡片）
- * - 文字居中开关与外观主题
+ * - 展开卡片整卡宽度绝对居中开关 + 50.00% 左右位置无极拖动条（含微调与一键归中）
+ * - 外观主题与界面风格
  */
 public class SettingsActivity extends Activity {
+    private static final int STEP_BP = 5; // 微调按钮单次步进 0.05%（5 基点）
+    private static final long DRAG_BROADCAST_INTERVAL_MS = 80L;
+
     private Ui ui;
     private String signature;
 
-    // 实时预览台引用（切换本页任意星河岛设置项时均实时联动刷新）
+    // 实时预览台引用（切换本页任意星河岛设置项或拖动 50.00% 滑块时均实时联动刷新）
+    private LinearLayout stageExpBox;
     private ImageView stageCapIconView;
     private ImageView stageSubPillIconView;
     private ImageView stageExpIconView;
@@ -35,8 +45,19 @@ public class SettingsActivity extends Activity {
     private TextView stageCapRightRate;
     private TextView stageExpTitleView;
     private TextView stageExpSubtitleView;
-    private TextView stageExpStopBtn;
+    private TextView stageExpCompactStopBtn;
+    private TextView stageExpDashBottomStopBtn;
     private LinearLayout stageDashTilesBox;
+
+    // 文字整卡绝对居中与 50.00% 左右位置拖动条控件引用
+    private Switch centerTextSwitch;
+    private LinearLayout posSliderBox;
+    private SeekBar posSeekBar;
+    private TextView posValueBadge;
+    private TextView posResetBtn;
+    private boolean updatingPosProgrammatically = false;
+    private long lastDragBroadcastElapsed = 0L;
+
     private final Bitmap[] previewIconBitmaps = new Bitmap[Ui.DASH_ICON_KEYS.length];
 
     @Override
@@ -308,17 +329,17 @@ public class SettingsActivity extends Activity {
         root.addView(capsuleCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(12), 0));
 
-        // 3. 胶囊与卡片图标（内置实时星河岛收起态胶囊 + 展开大卡片联动预览台 & 5 款可视化图标卡片）
+        // 3. 胶囊与卡片图标（内置实时星河岛收起态胶囊 + 展开大卡片联动预览台 & 5 款可视化图标卡片 + 整卡居中与 50.00% 拖动条）
         LinearLayout expandedCard = ui.card(this);
         expandedCard.addView(ui.text(this, "胶囊与卡片图标", 16f, ui.text, true));
         TextView iconDesc = ui.text(this,
-                "顶部状态栏胶囊与展开大卡片默认同步换肤；点选下方图标卡即可在预览台与状态栏实时生效",
+                "顶部状态栏胶囊与展开大卡片默认同步换肤；点选下方图标卡或拖动位置条即可在预览台与状态栏实时生效",
                 12f, ui.sub, false);
         iconDesc.setPadding(0, dp(3), 0, dp(12));
         iconDesc.setLineSpacing(0, 1.15f);
         expandedCard.addView(iconDesc);
 
-        // 内嵌曜石黑星河岛实机预览台（无论浅色或深色主题都真实还原黑色星河岛胶囊与大卡片）
+        // 内嵌曜石黑星河岛实机预览台（无论浅色或深色主题都真实还原黑色星河岛胶囊与大卡片整卡宽度居中）
         expandedCard.addView(buildLivePreviewStage(), Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(12)));
 
@@ -364,14 +385,22 @@ public class SettingsActivity extends Activity {
                 dp(14)));
 
         expandedCard.addView(ui.dividerView(this));
-        expandedCard.addView(switchRow(
+        boolean centerEnabled = Ui.isCenterCardText(this);
+        expandedCard.addView(centerSwitchRow(
                 "展开卡片文字居中",
-                "将展开卡片顶部的配置名称与副标题（网速或运行时长）居中对齐显示，两种卡片样式均即时生效",
-                Ui.isCenterCardText(this),
+                "按整张展开卡片总宽度绝对居中对齐配置名与副标题（不受左右图标或按钮宽度影响），两种卡片样式均即时生效",
+                centerEnabled,
                 (b, checked) -> {
                     Ui.setCenterCardText(this, checked);
+                    if (posSliderBox != null) {
+                        posSliderBox.setAlpha(checked ? 1.0f : 0.48f);
+                    }
                     refreshLivePreviewStage();
                 }));
+
+        // 50.00% 左右位置无极拖动条（含 - / + 亚像素微调与一键归中 50.00%）
+        expandedCard.addView(buildCardTextPositionSlider(centerEnabled));
+
         root.addView(expandedCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(12), 0));
 
@@ -473,7 +502,213 @@ public class SettingsActivity extends Activity {
         return scroll;
     }
 
-    /** 构建内嵌在设置页中的原生星河岛实机联动预览台（顶部收起态主副胶囊 + 展开大卡片）。 */
+    /** 构建 50.00% 展开卡片文字左右位置无极拖动条（带 0.01% 双位小数徽章、微调步进与一键重置）。 */
+    private View buildCardTextPositionSlider(boolean centerEnabled) {
+        posSliderBox = new LinearLayout(this);
+        posSliderBox.setOrientation(LinearLayout.VERTICAL);
+        int boxPadH = dp(12);
+        posSliderBox.setPadding(boxPadH, dp(11), boxPadH, dp(11));
+        posSliderBox.setBackground(ui.roundRing(
+                ui.chip,
+                dp(ui.coui ? 13 : 18),
+                Math.max(1, dp(0.7f)),
+                ui.dark ? 0x16FFFFFF : 0x0C000000));
+        posSliderBox.setAlpha(centerEnabled ? 1.0f : 0.48f);
+
+        int initBp = Ui.getCardTextPosBp(this);
+
+        // 顶部行：标题 + [ − ] [ 50.00% ] [ + ] [ 重置 ]
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView labelTv = ui.text(this, "文字左右位置", 14f, ui.text, true);
+        topRow.addView(labelTv, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView minusBtn = buildStepButton("−", v -> nudgePositionBp(-STEP_BP));
+        topRow.addView(minusBtn);
+
+        posValueBadge = ui.text(this, Ui.formatCardTextPos(initBp), 12.5f, ui.accent, true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            posValueBadge.setFontFeatureSettings("tnum");
+        }
+        posValueBadge.setGravity(Gravity.CENTER);
+        posValueBadge.setMinWidth(dp(66));
+        posValueBadge.setPadding(dp(9), dp(4), dp(9), dp(4));
+        posValueBadge.setBackground(ui.roundRing(
+                ui.accentSoft, dp(11), Math.max(1, dp(0.8f)), ui.accentBorder));
+        posValueBadge.setOnClickListener(v -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        badgeLp.leftMargin = dp(6);
+        badgeLp.rightMargin = dp(6);
+        topRow.addView(posValueBadge, badgeLp);
+
+        TextView plusBtn = buildStepButton("+", v -> nudgePositionBp(STEP_BP));
+        topRow.addView(plusBtn);
+
+        posResetBtn = ui.text(this, "重置", 12f, ui.sub, true);
+        posResetBtn.setGravity(Gravity.CENTER);
+        posResetBtn.setPadding(dp(10), dp(4.5f), dp(10), dp(4.5f));
+        posResetBtn.setOnClickListener(v -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        resetLp.leftMargin = dp(7);
+        topRow.addView(posResetBtn, resetLp);
+
+        posSliderBox.addView(topRow);
+
+        // 中部拖动轨道（中心带 50.00% 刻度锚线）
+        FrameLayout trackWrap = new FrameLayout(this);
+        View centerTick = new View(this);
+        centerTick.setBackground(ui.roundRing(
+                ui.dark ? 0x55FFFFFF : 0x3817171A, dp(1.5f), 0, 0));
+        FrameLayout.LayoutParams tickLp = new FrameLayout.LayoutParams(dp(2), dp(12));
+        tickLp.gravity = Gravity.CENTER;
+        trackWrap.addView(centerTick, tickLp);
+
+        posSeekBar = new SeekBar(this);
+        posSeekBar.setMax(Ui.MAX_CARD_TEXT_POS_BP);
+        posSeekBar.setProgress(initBp);
+        posSeekBar.setPadding(dp(10), dp(7), dp(10), dp(7));
+        if (Build.VERSION.SDK_INT >= 21) {
+            posSeekBar.setProgressTintList(ColorStateList.valueOf(ui.accent));
+            posSeekBar.setThumbTintList(ColorStateList.valueOf(ui.accent));
+            posSeekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    ui.dark ? 0x33FFFFFF : 0x2217171A));
+        }
+        posSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (updatingPosProgrammatically) return;
+                int clean = Ui.clampCardTextPosBp(progress);
+                if (fromUser) {
+                    ensureCenterSwitchEnabled();
+                }
+                updatePositionReadoutUi(clean);
+                long now = SystemClock.elapsedRealtime();
+                boolean shouldBroadcast = !fromUser || (now - lastDragBroadcastElapsed >= DRAG_BROADCAST_INTERVAL_MS);
+                Ui.setCardTextPosBp(SettingsActivity.this, clean, shouldBroadcast);
+                if (shouldBroadcast) {
+                    lastDragBroadcastElapsed = now;
+                }
+                updateStageExpTextPositions();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                ensureCenterSwitchEnabled();
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                int finalBp = Ui.clampCardTextPosBp(seekBar.getProgress());
+                updatePositionReadoutUi(finalBp);
+                Ui.setCardTextPosBp(SettingsActivity.this, finalBp, true);
+                lastDragBroadcastElapsed = SystemClock.elapsedRealtime();
+                updateStageExpTextPositions();
+            }
+        });
+        trackWrap.addView(posSeekBar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        posSliderBox.addView(trackWrap, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(4), 0));
+
+        // 底部刻度说明行：0.00% 靠左 —— 50.00% 整卡绝对居中 —— 100.00% 靠右
+        FrameLayout scaleRow = new FrameLayout(this);
+        scaleRow.setPadding(dp(4), 0, dp(4), 0);
+
+        TextView leftCap = ui.text(this, "靠左", 10.5f, ui.sub, false);
+        scaleRow.addView(leftCap, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.CENTER_VERTICAL));
+
+        TextView midCap = ui.text(this, "50.00% 整卡正中", 10.5f, ui.sub, false);
+        midCap.setOnClickListener(v -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
+        scaleRow.addView(midCap, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+
+        TextView rightCap = ui.text(this, "靠右", 10.5f, ui.sub, false);
+        scaleRow.addView(rightCap, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL));
+
+        posSliderBox.addView(scaleRow);
+        updatePositionReadoutUi(initBp);
+
+        LinearLayout.LayoutParams boxLp = Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(10),
+                dp(2));
+        posSliderBox.setLayoutParams(boxLp);
+        return posSliderBox;
+    }
+
+    private TextView buildStepButton(String symbol, View.OnClickListener click) {
+        TextView btn = ui.text(this, symbol, 15f, ui.text, true);
+        btn.setGravity(Gravity.CENTER);
+        int w = dp(28);
+        int h = dp(26);
+        btn.setBackground(ui.roundRing(
+                ui.card,
+                dp(9),
+                Math.max(1, dp(0.8f)),
+                ui.dark ? 0x24FFFFFF : 0x16000000));
+        btn.setOnClickListener(click);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+        return btn;
+    }
+
+    private void ensureCenterSwitchEnabled() {
+        if (centerTextSwitch != null && !centerTextSwitch.isChecked()) {
+            centerTextSwitch.setChecked(true);
+        }
+        if (posSliderBox != null) {
+            posSliderBox.setAlpha(1.0f);
+        }
+    }
+
+    private void nudgePositionBp(int deltaBp) {
+        int cur = Ui.getCardTextPosBp(this);
+        setPositionBpFromControl(cur + deltaBp, true);
+    }
+
+    private void setPositionBpFromControl(int targetBp, boolean broadcast) {
+        int clean = Ui.clampCardTextPosBp(targetBp);
+        ensureCenterSwitchEnabled();
+        updatingPosProgrammatically = true;
+        if (posSeekBar != null) {
+            posSeekBar.setProgress(clean);
+        }
+        updatingPosProgrammatically = false;
+        updatePositionReadoutUi(clean);
+        Ui.setCardTextPosBp(this, clean, broadcast);
+        updateStageExpTextPositions();
+    }
+
+    private void updatePositionReadoutUi(int bp) {
+        if (posValueBadge != null) {
+            posValueBadge.setText(Ui.formatCardTextPos(bp));
+        }
+        if (posResetBtn != null) {
+            boolean isDefault = (bp == Ui.DEFAULT_CARD_TEXT_POS_BP);
+            posResetBtn.setTextColor(isDefault ? ui.sub : ui.accent);
+            posResetBtn.setBackground(ui.roundRing(
+                    isDefault ? ui.card : ui.accentSoft,
+                    dp(10),
+                    Math.max(1, dp(0.8f)),
+                    isDefault ? (ui.dark ? 0x20FFFFFF : 0x12000000) : ui.accentBorder));
+            posResetBtn.setAlpha(isDefault ? 0.68f : 1.0f);
+        }
+    }
+
+    /** 构建内嵌在设置页中的原生星河岛实机联动预览台（顶部收起态主副胶囊 + 按整卡宽度绝对居中的展开大卡片）。 */
     private View buildLivePreviewStage() {
         LinearLayout stage = new LinearLayout(this);
         stage.setOrientation(LinearLayout.VERTICAL);
@@ -547,53 +782,78 @@ public class SettingsActivity extends Activity {
         stage.addView(capRow, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(11)));
 
-        // 展开大卡片模拟框
-        LinearLayout expBox = new LinearLayout(this);
-        expBox.setOrientation(LinearLayout.VERTICAL);
+        // 展开大卡片模拟框（FrameLayout 头部支持按整张卡片总宽度 0.00%–100.00% 绝对坐标定位）
+        stageExpBox = new LinearLayout(this);
+        stageExpBox.setOrientation(LinearLayout.VERTICAL);
         int expPad = dp(13);
-        expBox.setPadding(expPad, dp(12), expPad, dp(12));
-        expBox.setBackground(ui.roundRing(0xFF0A0B10, dp(ui.coui ? 15 : 22), Math.max(1, dp(0.8f)), 0x1FFFFFFF));
+        stageExpBox.setPadding(expPad, dp(12), expPad, dp(12));
+        stageExpBox.setBackground(ui.roundRing(0xFF0A0B10, dp(ui.coui ? 15 : 22), Math.max(1, dp(0.8f)), 0x1FFFFFFF));
+        stageExpBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol)) {
+                v.post(this::updateStageExpTextPositions);
+            }
+        });
 
-        LinearLayout expTop = new LinearLayout(this);
-        expTop.setOrientation(LinearLayout.HORIZONTAL);
-        expTop.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout expTop = new FrameLayout(this);
+        expTop.setMinimumHeight(dp(44));
 
         stageExpIconView = new ImageView(this);
         stageExpIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int expIconPx = dp(44);
-        expTop.addView(stageExpIconView, new LinearLayout.LayoutParams(expIconPx, expIconPx));
+        expTop.addView(stageExpIconView, new FrameLayout.LayoutParams(
+                expIconPx, expIconPx, Gravity.START | Gravity.CENTER_VERTICAL));
 
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setPadding(dp(10), 0, dp(10), 0);
+        LinearLayout textStack = new LinearLayout(this);
+        textStack.setOrientation(LinearLayout.VERTICAL);
+        textStack.setClipChildren(false);
+        textStack.setClipToPadding(false);
+
         stageExpTitleView = ui.text(this, "香港节点", 15f, 0xFFFFFFFF, true);
         stageExpTitleView.setSingleLine(true);
         stageExpTitleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(stageExpTitleView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        textStack.addView(stageExpTitleView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         stageExpSubtitleView = ui.text(this, "运行中 · 18 分钟", 12f, 0xFF9A9CA8, false);
         stageExpSubtitleView.setSingleLine(true);
         stageExpSubtitleView.setEllipsize(TextUtils.TruncateAt.END);
         stageExpSubtitleView.setPadding(0, dp(2), 0, 0);
-        titleCol.addView(stageExpSubtitleView, new LinearLayout.LayoutParams(
+        textStack.addView(stageExpSubtitleView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        expTop.addView(textStack, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL));
+
+        // 紧凑单行右侧「暂停」按钮
+        stageExpCompactStopBtn = ui.text(this, "暂停", 12.5f, islandAccent, true);
+        stageExpCompactStopBtn.setGravity(Gravity.CENTER);
+        stageExpCompactStopBtn.setPadding(dp(13), dp(6), dp(13), dp(6));
+        expTop.addView(stageExpCompactStopBtn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL));
+
+        stageExpBox.addView(expTop, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        expTop.addView(titleCol, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        stageExpStopBtn = ui.text(this, "暂停", 12.5f, 0xFFF87171, true);
-        stageExpStopBtn.setGravity(Gravity.CENTER);
-        stageExpStopBtn.setPadding(dp(13), dp(6), dp(13), dp(6));
-        expTop.addView(stageExpStopBtn);
-        expBox.addView(expTop);
-
+        // 详情仪表盘数据格行
         stageDashTilesBox = new LinearLayout(this);
         stageDashTilesBox.setOrientation(LinearLayout.HORIZONTAL);
-        expBox.addView(stageDashTilesBox, Ui.lp(
+        stageExpBox.addView(stageDashTilesBox, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(10), 0));
 
-        stage.addView(expBox);
+        // 详情仪表盘底部通栏红色「暂停」按钮（与真实星河岛 DetailsCard LoneFill.FULL 完全一致）
+        stageExpDashBottomStopBtn = ui.text(this, "暂停", 12.5f, 0xFFF87171, true);
+        stageExpDashBottomStopBtn.setGravity(Gravity.CENTER);
+        stageExpDashBottomStopBtn.setPadding(0, dp(7.5f), 0, dp(7.5f));
+        stageExpDashBottomStopBtn.setBackground(
+                ui.roundRing(0x2EEF4444, dp(14), Math.max(1, dp(0.7f)), 0x44F87171));
+        stageExpBox.addView(stageExpDashBottomStopBtn, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(8), 0));
+
+        stage.addView(stageExpBox);
         return stage;
     }
 
@@ -602,6 +862,55 @@ public class SettingsActivity extends Activity {
         int g = Math.round(0x18 * 0.80f + ((rgb >> 8) & 0xFF) * 0.20f);
         int b = Math.round(0x26 * 0.80f + (rgb & 0xFF) * 0.20f);
         return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    }
+
+    /** 按整卡总宽度（stageExpBox.getWidth()）与当前百分比（50.00% 为整卡几何中心）实时更新预览台标题与副标题坐标。 */
+    private void updateStageExpTextPositions() {
+        if (stageExpBox == null || stageExpTitleView == null || stageExpSubtitleView == null) {
+            return;
+        }
+        int cardW = stageExpBox.getWidth();
+        if (cardW <= 0) {
+            stageExpBox.post(this::updateStageExpTextPositions);
+            return;
+        }
+        int expPad = dp(13);
+        int topW = Math.max(1, cardW - expPad * 2);
+        boolean isDash = "dashboard".equals(Ui.getCardStyle(this));
+        int minLeft = dp(44 + 8);
+        int rightBtnW = (!isDash && stageExpCompactStopBtn != null
+                && stageExpCompactStopBtn.getVisibility() == View.VISIBLE)
+                ? (stageExpCompactStopBtn.getWidth() > 0 ? stageExpCompactStopBtn.getWidth() : dp(52))
+                : 0;
+        int maxRight = isDash ? topW : Math.max(minLeft + dp(24), topW - rightBtnW - dp(8));
+        int availW = Math.max(dp(24), maxRight - minLeft);
+
+        stageExpTitleView.setMaxWidth(availW);
+        stageExpSubtitleView.setMaxWidth(availW);
+
+        boolean center = Ui.isCenterCardText(this);
+        if (!center) {
+            stageExpTitleView.setTranslationX(minLeft);
+            stageExpSubtitleView.setTranslationX(minLeft);
+            return;
+        }
+
+        int posBp = Ui.getCardTextPosBp(this);
+        float targetCenterInTop = (cardW * (posBp / 10000f)) - expPad;
+        applyFullCardLinePosition(stageExpTitleView, targetCenterInTop, minLeft, maxRight, availW);
+        applyFullCardLinePosition(stageExpSubtitleView, targetCenterInTop, minLeft, maxRight, availW);
+    }
+
+    private void applyFullCardLinePosition(TextView tv, float targetCenterInTop,
+                                           int minLeft, int maxRight, int availW) {
+        CharSequence cs = tv.getText();
+        float naturalW = (cs == null || cs.length() == 0) ? 0f : tv.getPaint().measureText(cs.toString());
+        float renderW = Math.min(naturalW, (float) availW);
+        float desiredLeft = targetCenterInTop - (renderW * 0.5f);
+        float maxLeft = maxRight - renderW;
+        if (desiredLeft > maxLeft) desiredLeft = maxLeft;
+        if (desiredLeft < minLeft) desiredLeft = minLeft;
+        tv.setTranslationX(desiredLeft);
     }
 
     /** 根据当前所有星河岛选项实时刷新预览台画面。 */
@@ -638,17 +947,12 @@ public class SettingsActivity extends Activity {
             stageCapRightRate.setText("↓3.8MB");
         }
 
-        // 2. 文字居中开关联动
-        boolean center = Ui.isCenterCardText(this);
-        stageExpTitleView.setGravity(center ? Gravity.CENTER_HORIZONTAL : Gravity.START);
-        stageExpSubtitleView.setGravity(center ? Gravity.CENTER_HORIZONTAL : Gravity.START);
-
-        // 3. 展开卡片样式（紧凑单行 vs 详情仪表盘）与显示内容联动
+        // 2. 展开卡片样式（紧凑单行 vs 详情仪表盘）与显示内容联动
         boolean isDash = "dashboard".equals(Ui.getCardStyle(this));
         if (isDash) {
             stageExpSubtitleView.setText("运行中 · 18 分钟");
-            stageExpStopBtn.setTextColor(0xFFF87171);
-            stageExpStopBtn.setBackground(ui.roundRing(0x33EF4444, dp(16), Math.max(1, dp(0.7f)), 0x44F87171));
+            stageExpCompactStopBtn.setVisibility(View.GONE);
+            stageExpDashBottomStopBtn.setVisibility(View.VISIBLE);
             stageDashTilesBox.setVisibility(View.VISIBLE);
             stageDashTilesBox.removeAllViews();
 
@@ -663,14 +967,19 @@ public class SettingsActivity extends Activity {
             }
         } else {
             stageExpSubtitleView.setText("24.6KB ↑   3.8MB ↓");
-            stageExpStopBtn.setTextColor(islandAccent);
-            stageExpStopBtn.setBackground(ui.roundRing(
+            stageExpCompactStopBtn.setVisibility(View.VISIBLE);
+            stageExpCompactStopBtn.setTextColor(islandAccent);
+            stageExpCompactStopBtn.setBackground(ui.roundRing(
                     (0x2A000000 | (islandAccent & 0x00FFFFFF)),
                     dp(16),
                     Math.max(1, dp(0.7f)),
                     (0x55000000 | (islandAccent & 0x00FFFFFF))));
             stageDashTilesBox.setVisibility(View.GONE);
+            stageExpDashBottomStopBtn.setVisibility(View.GONE);
         }
+
+        // 3. 按整卡总宽度与当前百分比（默认 50.00%）同步定位标题与副标题
+        updateStageExpTextPositions();
     }
 
     private View buildStageTile(String labelStr, String valStr, float valSp) {
@@ -770,8 +1079,8 @@ public class SettingsActivity extends Activity {
         tv.setBackground(g);
     }
 
-    private View switchRow(String rowTitle, String rowDesc, boolean initial,
-                           CompoundButton.OnCheckedChangeListener listener) {
+    private View centerSwitchRow(String rowTitle, String rowDesc, boolean initial,
+                                 CompoundButton.OnCheckedChangeListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -787,22 +1096,23 @@ public class SettingsActivity extends Activity {
         row.addView(left, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        final Switch sw = new Switch(this);
-        sw.setChecked(initial);
-        sw.setOnCheckedChangeListener(listener);
-        row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
-        row.addView(sw);
+        centerTextSwitch = new Switch(this);
+        centerTextSwitch.setChecked(initial);
+        centerTextSwitch.setOnCheckedChangeListener(listener);
+        row.setOnClickListener(v -> centerTextSwitch.setChecked(!centerTextSwitch.isChecked()));
+        row.addView(centerTextSwitch);
         return row;
     }
 
     private static final String HELP_SUMMARY =
             "1. 在 LSPosed 中启用本模块，作用域勾选「系统界面」与「FlClash」。\n"
                     + "2. 安装或更新模块后，点首页左上角重启图标一键重启系统界面与 FlClash。\n"
-                    + "3. 可在本页实时预览台点选 5 款胶囊与卡片图标（星轨脉冲 / 极光双流 / 星芒灵猫 / 跃迁星漩 / 应用图标），状态栏胶囊与展开大卡片默认同步换肤，随主题色实时联动。\n"
+                    + "3. 可在本页实时预览台点选 5 款胶囊与卡片图标，并通过「50.00% 左右位置拖动条」按整卡宽度绝对居中或微调标题水平位置，实时生效。\n"
                     + "4. 息屏锁屏期间自动暂停后台跨进程刷新与采样，亮屏瞬间即时恢复；全模块除云更新外无任何后台联网请求。";
 
     private static final String CHANGELOG =
-            "v39：新增「星芒灵猫」与「跃迁星漩」两款磨砂极光玻璃矢量图标（共 5 款可选）；将设置页单调的文字按钮升级为内嵌「星河岛实时联动预览台 + 可视化图标画廊卡片」，切换卡片样式、速率模式、图标、居中或主题色均可实时预览。\n"
+            "v40：将展开大卡片标题与副标题升级为按整张卡片总宽度绝对居中（消除左右图标与按钮宽度不对称偏移及详情仪表盘右侧虚占偏移），并新增带 50.00% 双位小数实时显示、−/+ 微调与一键重置的「文字左右位置」无极拖动条，预览台与真实星河岛同步生效。\n"
+                    + "v39：新增「星芒灵猫」与「跃迁星漩」两款磨砂极光玻璃矢量图标（共 5 款可选）；将设置页单调的文字按钮升级为内嵌「星河岛实时联动预览台 + 可视化图标画廊卡片」，切换卡片样式、速率模式、图标、居中或主题色均可实时预览。\n"
                     + "v38：新增杀后台防「幽灵胶囊」自动回收机制（Service.onDestroy 兜底 + 亮屏动态 setStaleAt 超时保护）；关闭代理新增星河岛原生 Outro「已暂停」丝滑退场提示；新增常驻 SystemUI 配置中转实现 FlClash 冷启动零丢包样式同步；优化 onForeground 入口零分配短路省电，并将 4 套主题色同步覆盖至「紧凑单行」卡片。\n"
                     + "v37：彻底移除匿名使用统计功能及相关联网代码（全模块仅保留云更新一项联网功能）；状态栏胶囊（及副胶囊小圆球）与展开大卡片改为默认同步换肤所选图标，并移除两项冗余图标开关。\n"
                     + "v36：新增息屏零唤醒休眠省电机制（锁屏期间自动暂停跨进程投送与采样，亮屏瞬时恢复）；优化详情仪表盘空闲 IPC 去重与单线程 Paint 复用。\n"

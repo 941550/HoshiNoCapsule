@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 系统界面进程：
  * 1. 仅为 FlClash 无损放行星河岛投送权限；
  * 2. 在独立透明后台任务中静默代发暂停/停止动作；
- * 3. 常驻缓存最新星河岛外观配置，供未运行的 FlClash 下次冷启动时零丢包即时对齐。
+ * 3. 常驻缓存最新星河岛外观配置（含文字左右百分比位置），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
  */
 final class SysUiHook {
     private static final String FLCLASH_STOP_ACTION = "com.follow.clash.action.STOP";
@@ -31,6 +31,9 @@ final class SysUiHook {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
+    private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
+
+    private static final int DEFAULT_POS_BP = 5000;
 
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean RECEIVER_REGISTERED = new AtomicBoolean(false);
@@ -44,8 +47,15 @@ final class SysUiHook {
     private static volatile String cachedDashIcon = "star";
     private static volatile String cachedAccent = "blue";
     private static volatile boolean cachedCenterText = true;
+    private static volatile int cachedCardTextPosBp = DEFAULT_POS_BP;
 
     private SysUiHook() {}
+
+    private static int clampPosBp(int bp) {
+        if (bp < 0) return 0;
+        if (bp > 10000) return 10000;
+        return bp;
+    }
 
     static void install(final XposedModule module, ClassLoader classLoader) {
         if (!INSTALLED.compareAndSet(false, true)) {
@@ -143,6 +153,7 @@ final class SysUiHook {
             cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "star");
             cachedAccent = sp.getString(KEY_ACCENT, "blue");
             cachedCenterText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
+            cachedCardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));
             hasCachedConfig = true;
         } catch (Throwable ignored) {
         }
@@ -174,6 +185,9 @@ final class SysUiHook {
         if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
             cachedCenterText = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
         }
+        if (intent.hasExtra(KEY_CARD_TEXT_POS_BP)) {
+            cachedCardTextPosBp = clampPosBp(intent.getIntExtra(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));
+        }
         hasCachedConfig = true;
         try {
             SharedPreferences sp = relayPrefs(ctx);
@@ -186,6 +200,7 @@ final class SysUiHook {
                         .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
                         .putString(KEY_ACCENT, cachedAccent)
                         .putBoolean(KEY_CENTER_CARD_TEXT, cachedCenterText)
+                        .putInt(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp)
                         .apply();
             }
         } catch (Throwable ignored) {
@@ -204,6 +219,7 @@ final class SysUiHook {
             cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
             cfg.putExtra(KEY_ACCENT, cachedAccent);
             cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
+            cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
             ctx.sendBroadcast(cfg);
             module.log(4, IslandModule.TAG, "sysui relayed cached config to FlClash ts=" + cachedConfigTs);
         } catch (Throwable t) {

@@ -29,6 +29,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.Locale;
 
 /** 界面配色、定制圆角弹窗与复用组件库。 */
 final class Ui {
@@ -60,6 +61,11 @@ final class Ui {
             "三叶跃迁旋臂",
             "使用 FlClash 原生应用图标"
     };
+
+    /** 展开卡片文字水平位置（万分比基点：0 = 0.00%，5000 = 50.00% 整卡正中，10000 = 100.00%）。 */
+    static final int MIN_CARD_TEXT_POS_BP = 0;
+    static final int MAX_CARD_TEXT_POS_BP = 10000;
+    static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
 
     private static final int[] BG1_LIGHT = {0xFFF4E9FC, 0xFFF2EAFF, 0xFFE8F5FE, 0xFFFFEAF3};
     private static final int[] BG2_LIGHT = {0xFFFDE9F1, 0xFFEAE5FF, 0xFFEAFBF6, 0xFFFCE7F6};
@@ -262,6 +268,40 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
+    static int clampCardTextPosBp(int bp) {
+        if (bp < MIN_CARD_TEXT_POS_BP) return MIN_CARD_TEXT_POS_BP;
+        if (bp > MAX_CARD_TEXT_POS_BP) return MAX_CARD_TEXT_POS_BP;
+        return bp;
+    }
+
+    static int getCardTextPosBp(Context c) {
+        int bp = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getInt("card_text_pos_bp", DEFAULT_CARD_TEXT_POS_BP);
+        return clampCardTextPosBp(bp);
+    }
+
+    static void setCardTextPosBp(Context c, int bp, boolean broadcast) {
+        int clean = clampCardTextPosBp(bp);
+        SharedPreferences.Editor ed = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("card_text_pos_bp", clean);
+        if (!broadcast) {
+            ed.putLong("config_ts", System.currentTimeMillis());
+        }
+        ed.apply();
+        if (broadcast) {
+            broadcastIslandConfig(c);
+        }
+    }
+
+    static void setCardTextPosBp(Context c, int bp) {
+        setCardTextPosBp(c, bp, true);
+    }
+
+    static String formatCardTextPos(int bp) {
+        return String.format(Locale.US, "%.2f%%", clampCardTextPosBp(bp) / 100.0);
+    }
+
     static long getConfigTimestamp(Context c) {
         return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getLong("config_ts", 0L);
     }
@@ -276,6 +316,7 @@ final class Ui {
         i.putExtra("dashboard_icon", getDashboardIcon(c));
         i.putExtra("accent_key", getAccent(c));
         i.putExtra("center_card_text", isCenterCardText(c));
+        i.putExtra("card_text_pos_bp", getCardTextPosBp(c));
     }
 
     static void broadcastIslandConfig(Context c) {

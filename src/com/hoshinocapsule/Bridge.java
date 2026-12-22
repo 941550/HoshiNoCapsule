@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
@@ -41,13 +42,15 @@ import java.io.FileInputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 在 FlClash 进程里把前台通知里的实时网速投送到星河岛。
  * - 顶部状态栏胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动；
+ * - 展开大卡片标题与副标题按整卡宽度绝对居中（默认 50.00%，支持 0.00%–100.00% 连续无极微调）；
  * - 亮屏动态 setStaleAt 超时防杀后台幽灵胶囊，息屏前自动解除超时并进入零唤醒深度休眠；
  * - 关闭代理时播放原生 Outro 丝滑收尾动画；
  * - 冷启动自动向常驻 SystemUI 拉取最新配置缓存，并在 onForeground 入口做零分配短路去重。
@@ -65,7 +68,9 @@ final class Bridge {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
+    private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
 
+    private static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
     private static final int ICON_WIDTH_DIGITS = 3;
     private static final int MAX_BALANCE_PAD = 16;
     private static final long UI_LEASE_MS = 8000L;
@@ -79,15 +84,19 @@ final class Bridge {
     private static final int CPU_CORES = Math.max(1, Runtime.getRuntime().availableProcessors());
     private static final long PAGE_SIZE = resolvePageSize();
 
-    /** 星流展开卡片（紧凑单行与详情仪表盘共用头部）标题与副标题字号（sp），用于像素级居中测量。 */
+    /** 星流展开卡片外边距、头部文本起点及字号（用于整卡宽度绝对居中与 0.01% 精度水平定位测量）。 */
+    private static final float CARD_OUTER_MARGIN_DP = 12.0f;
+    private static final float CARD_INNER_EDGE_DP = 29.0f;
+    private static final float CARD_TEXT_START_DP = 83.0f;
     private static final float CARD_TITLE_SP = 18.0f;
     private static final float CARD_SUBTITLE_SP = 14.5f;
 
-    private static final ExecutorService WORK = Executors.newSingleThreadExecutor(r -> {
+    private static final ScheduledExecutorService WORK = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "HoshiNoCapsule");
         t.setDaemon(true);
         return t;
     });
+    private static final AtomicBoolean RETRY_SCHEDULED = new AtomicBoolean(false);
 
     /** 仅在单线程 WORK 上复用的文字测量画笔与空白字符宽度缓存，消除每秒 GC 分配。 */
     private static final Paint TITLE_PAINT = createMeasurePaint(true);
@@ -118,12 +127,14 @@ final class Bridge {
     private static volatile String cardStyle = "compact";
     /** 仪表盘数据项："all"（上传+下载+CPU+内存，默认）、"both"（上传+下载）。 */
     private static volatile String dashboardMetrics = "all";
-    /** 胶囊与展开卡片统一图标："star"（星轨脉冲，默认）、"flow"（极光双流）、"app"（原生应用图标）。 */
+    /** 胶囊与展开卡片统一图标："star" / "flow" / "neko" / "vortex" / "app"。 */
     private static volatile String dashboardIcon = "star";
     /** 当前主题色："blue" / "violet" / "cyan" / "pink"。 */
     private static volatile String accentKey = "blue";
-    /** 是否将展开大卡片顶部配置名与副标题居中对齐（默认 true，同时作用于紧凑单行与详情仪表盘）。 */
+    /** 是否启用展开大卡片顶部配置名与副标题整卡水平居中/定位（默认 true）。 */
     private static volatile boolean centerCardText = true;
+    /** 展开大卡片文字按整卡宽度定位百分比（万分比基点：5000 = 50.00% 整卡绝对正中）。 */
+    private static volatile int cardTextPosBp = DEFAULT_CARD_TEXT_POS_BP;
 
     private static volatile boolean proxyRunning = false;
     private static volatile long proxyStartElapsed = 0L;
@@ -152,12 +163,26 @@ final class Bridge {
     private static Paint createMeasurePaint(boolean bold) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         if (bold) {
-            p.setFakeBoldText(true);
+            if (Build.VERSION.SDK_INT >= 28) {
+                try {
+                    p.setTypeface(Typeface.create((Typeface) null, 600, false));
+                } catch (Throwable t) {
+                    p.setFakeBoldText(true);
+                }
+            } else {
+                p.setFakeBoldText(true);
+            }
         }
         if (Build.VERSION.SDK_INT >= 21) {
             p.setFontFeatureSettings("tnum");
         }
         return p;
+    }
+
+    private static int clampPosBp(int bp) {
+        if (bp < 0) return 0;
+        if (bp > 10000) return 10000;
+        return bp;
     }
 
     private static long resolvePageSize() {
@@ -211,7 +236,8 @@ final class Bridge {
                     + " proto=" + IslandClient.PROTOCOL_VERSION + " state=" + c.getState()
                     + " mode=" + capsuleMode + " cardStyle=" + cardStyle
                     + " dashMetrics=" + dashboardMetrics + " islandIcon=" + dashboardIcon
-                    + " accent=" + accentKey + " centerCardText=" + centerCardText);
+                    + " accent=" + accentKey + " centerCardText=" + centerCardText
+                    + " cardTextPosBp=" + cardTextPosBp);
         } catch (Throwable t) {
             log("client init failed: " + t);
         }
@@ -242,6 +268,7 @@ final class Bridge {
             dashboardIcon = normalizeDashIcon(sp.getString(KEY_DASHBOARD_ICON, "star"));
             accentKey = normalizeAccent(sp.getString(KEY_ACCENT, "blue"));
             centerCardText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
+            cardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
         } catch (Throwable ignored) {
         }
     }
@@ -282,6 +309,17 @@ final class Bridge {
         backoffUntilElapsed = 0L;
         if (proxyRunning && screenInteractive) {
             publish();
+        }
+    }
+
+    private static void scheduleRateLimitRetry() {
+        if (RETRY_SCHEDULED.compareAndSet(false, true)) {
+            WORK.schedule(() -> {
+                RETRY_SCHEDULED.set(false);
+                if (proxyRunning && screenInteractive) {
+                    publishNow();
+                }
+            }, 320L, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -351,6 +389,14 @@ final class Bridge {
                 changed = true;
             }
         }
+        if (intent.hasExtra(KEY_CARD_TEXT_POS_BP)) {
+            int pos = clampPosBp(intent.getIntExtra(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
+            if (pos != cardTextPosBp) {
+                cardTextPosBp = pos;
+                if (ed != null) ed.putInt(KEY_CARD_TEXT_POS_BP, pos);
+                changed = true;
+            }
+        }
         if (ed != null) {
             try {
                 ed.apply();
@@ -360,7 +406,8 @@ final class Bridge {
         if (changed) {
             log("config bundle applied mode=" + capsuleMode + " style=" + cardStyle
                     + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
-                    + " accent=" + accentKey + " center=" + centerCardText);
+                    + " accent=" + accentKey + " center=" + centerCardText
+                    + " posBp=" + cardTextPosBp);
             invalidateAndPublish();
         }
     }
@@ -405,10 +452,21 @@ final class Bridge {
         return resolveCustomBadge(iconStyle, accent);
     }
 
+    /** 依据右侧单行按钮文案动态估算紧凑单行卡片右侧保留安全宽度（dp）。 */
+    private static float resolveCompactRightReservedDp(String actionLabel) {
+        if (actionLabel == null || actionLabel.isEmpty()) {
+            return CARD_INNER_EDGE_DP;
+        }
+        int cpCount = actionLabel.codePointCount(0, actionLabel.length());
+        return Math.min(112f, 60f + 13.5f * Math.max(2, cpCount));
+    }
+
     /**
-     * 计算星流展开卡片头部文本居中所需的零宽锚点 + 组合空白前缀（复用单线程 Paint 与空白宽度缓存，零对象分配）。
+     * 按整卡宽度百分比（posBp / 10000，默认 5000 = 50.00% 整卡绝对正中）计算展开卡片头部文字位置，
+     * 通过最优空白组合求解（U+200B 零宽防裁锚点 + U+2007 / U+0020 / U+200A 亚像素级最优拟合）实现无极平滑移动。
      */
-    private static String centerCardLine(String raw, boolean isTitle, float rightReservedDp, int maxChars) {
+    private static String positionCardLine(String raw, boolean isTitle, float rightReservedDp,
+                                           int posBp, int maxChars) {
         if (raw == null || raw.isEmpty()) return "";
         Context ctx = appCtx;
         if (ctx == null) return trim(raw, maxChars);
@@ -456,51 +514,74 @@ final class Bridge {
                 return trim(raw, maxChars);
             }
 
-            float textStartX = 83f * density;
+            // 整卡宽度坐标系：0.00% 为卡片左外缘，50.00% 为整张卡片几何正中轴线，100.00% 为卡片右外缘
+            float cardLeftX = CARD_OUTER_MARGIN_DP * density;
+            float cardWidthPx = Math.max(1f, baseWidth - 2f * cardLeftX);
+            float ratio = clampPosBp(posBp) / 10000f;
+            float targetCenterX = cardLeftX + cardWidthPx * ratio;
+
+            float textStartX = CARD_TEXT_START_DP * density;
             float textEndX = baseWidth - rightReservedDp * density;
-            float targetCenterX = baseWidth * 0.5f;
 
             float textWidth = paint.measureText(raw);
             float desiredStartX = targetCenterX - (textWidth * 0.5f);
-            float maxStartX = (textEndX - 4f * density) - textWidth;
+            float maxStartX = (textEndX - 2f * density) - textWidth;
             if (desiredStartX > maxStartX) {
                 desiredStartX = maxStartX;
             }
             float padPx = desiredStartX - textStartX;
-            if (padPx <= 2f * density) {
+            if (padPx <= 0.5f) {
                 return trim(raw, maxChars);
             }
 
-            int budget = Math.max(0, maxChars - raw.length() - 1);
-            if (budget == 0) {
+            int totalBudget = Math.max(0, maxChars - raw.length() - 1);
+            if (totalBudget == 0) {
                 return trim(raw, maxChars);
             }
 
-            int nFig = Math.min(budget, (int) (padPx / figW));
-            float rem = padPx - nFig * figW;
-            budget -= nFig;
+            // 亚像素最优空白组合求解（零对象分配，无硬性上限截断，确保 0.01% 拖动连续顺滑）
+            int approxFig = Math.min(totalBudget, (int) (padPx / figW));
+            int minFig = Math.max(0, approxFig - 1);
+            int maxFig = Math.min(totalBudget, approxFig + 1);
 
-            int nSp = 0;
-            if (budget > 0 && spW > 1f && rem >= spW * 0.75f) {
-                nSp = Math.min(budget, (int) (rem / spW));
-                rem -= nSp * spW;
-                budget -= nSp;
+            int bestFig = 0;
+            int bestSp = 0;
+            int bestHair = 0;
+            float bestErr = padPx;
+
+            for (int nf = minFig; nf <= maxFig; nf++) {
+                float afterFig = padPx - nf * figW;
+                if (afterFig < -figW * 0.6f) continue;
+                int remBudget1 = totalBudget - nf;
+                int maxSp = (spW > 0.5f)
+                        ? Math.min(remBudget1, Math.min(5, Math.max(0, (int) (afterFig / spW) + 1)))
+                        : 0;
+                for (int ns = 0; ns <= maxSp; ns++) {
+                    float afterSp = afterFig - ns * spW;
+                    int remBudget2 = remBudget1 - ns;
+                    int nh = 0;
+                    if (remBudget2 > 0 && hairW > 0.3f && afterSp > 0f) {
+                        nh = Math.min(remBudget2, Math.max(0, Math.round(afterSp / hairW)));
+                    }
+                    float err = Math.abs((nf * figW + ns * spW + nh * hairW) - padPx);
+                    if (err < bestErr) {
+                        bestErr = err;
+                        bestFig = nf;
+                        bestSp = ns;
+                        bestHair = nh;
+                    }
+                }
             }
 
-            int nHair = 0;
-            if (budget > 0 && hairW > 0.5f && rem > hairW * 0.5f) {
-                nHair = Math.min(budget, Math.min(3, Math.round(rem / hairW)));
-            }
-
-            if (nFig == 0 && nSp == 0 && nHair == 0) {
+            if (bestFig == 0 && bestSp == 0 && bestHair == 0) {
                 return trim(raw, maxChars);
             }
 
-            StringBuilder sb = new StringBuilder(1 + nFig + nSp + nHair + raw.length());
+            StringBuilder sb = new StringBuilder(1 + bestFig + bestSp + bestHair + raw.length());
             sb.append('\u200B');
-            for (int i = 0; i < nFig; i++) sb.append('\u2007');
-            for (int i = 0; i < nSp; i++) sb.append(' ');
-            for (int i = 0; i < nHair; i++) sb.append('\u200A');
+            for (int i = 0; i < bestFig; i++) sb.append('\u2007');
+            for (int i = 0; i < bestSp; i++) sb.append(' ');
+            for (int i = 0; i < bestHair; i++) sb.append('\u200A');
             sb.append(raw);
             return trim(sb.toString(), maxChars);
         } catch (Throwable t) {
@@ -893,7 +974,10 @@ final class Bridge {
             IslandClient c = client;
             if (c == null || suppressed || !c.isReady()) return;
             long now = SystemClock.elapsedRealtime();
-            if (!sleepHold && now < backoffUntilElapsed) return;
+            if (!sleepHold && now < backoffUntilElapsed) {
+                scheduleRateLimitRetry();
+                return;
+            }
 
             String title = trim(lastTitle, 100);
             String text = trim(lastText, 256);
@@ -907,6 +991,7 @@ final class Bridge {
             String accent = accentKey;
             boolean isDashboard = "dashboard".equals(cStyle);
             boolean centerText = centerCardText;
+            int posBp = cardTextPosBp;
 
             String[] speed = splitSpeed(text);
             String upRaw = speed[0].isEmpty() ? "0B" : speed[0];
@@ -932,7 +1017,7 @@ final class Bridge {
 
             // 紧凑单行与详情仪表盘全字段渲染签名比对：画面未变且未到 staleAt 续期节点时跳过跨进程 IPC
             String sig = mode + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
-                    + accent + '|' + centerText + '|' + title + '|'
+                    + accent + '|' + centerText + '|' + posBp + '|' + title + '|'
                     + (actionLabel == null ? "" : actionLabel) + '|'
                     + (isDashboard
                     ? (rawUptime + '|' + upTileVal + '|' + downTileVal + '|' + cpuTileVal + '|' + memTileVal)
@@ -961,11 +1046,12 @@ final class Bridge {
             IslandImage cardImg = resolveCardImage(dIcon, accent);
             IslandCard builtCard;
             if (isDashboard) {
+                // 详情仪表盘「暂停」按钮位于底部通栏（LoneFill.FULL），头部右侧无按钮占位，仅保留整卡右内边距
                 String dashTitle = centerText
-                        ? centerCardLine(title, true, 87f, 128)
+                        ? positionCardLine(title, true, CARD_INNER_EDGE_DP, posBp, 128)
                         : trim(title, 128);
                 String dashSub = centerText
-                        ? centerCardLine(rawUptime, false, 87f, 256)
+                        ? positionCardLine(rawUptime, false, CARD_INNER_EDGE_DP, posBp, 256)
                         : rawUptime;
 
                 DetailsCard.Builder dc = new DetailsCard.Builder(dashTitle)
@@ -994,12 +1080,12 @@ final class Bridge {
                 builtCard = dc.build();
             } else {
                 boolean hasButton = (actionLabel != null);
-                float rightReserved = hasButton ? 101f : 29f;
+                float rightReserved = resolveCompactRightReservedDp(actionLabel);
                 String cardTitle = centerText
-                        ? centerCardLine(title, true, rightReserved, 128)
+                        ? positionCardLine(title, true, rightReserved, posBp, 128)
                         : trim(title, 128);
                 String cardSub = centerText
-                        ? centerCardLine(rawSubtitle, false, rightReserved, 256)
+                        ? positionCardLine(rawSubtitle, false, rightReserved, posBp, 256)
                         : trim(rawSubtitle, 256);
 
                 GenericCard.Builder gc = new GenericCard.Builder(cardTitle)
@@ -1046,7 +1132,8 @@ final class Bridge {
                 lastPushedUptimeMin = (proxyStartElapsed > 0L && now > proxyStartElapsed)
                         ? ((now - proxyStartElapsed) / 60000L) : 0L;
             } else if (r == IslandResult.RATE_LIMITED || r == IslandResult.BUSY) {
-                backoffUntilElapsed = now + 600L;
+                backoffUntilElapsed = now + 300L;
+                scheduleRateLimitRetry();
             } else if (r == IslandResult.NO_PERMISSION
                     || r == IslandResult.SOURCE_DISABLED
                     || r == IslandResult.KIND_DISABLED) {
