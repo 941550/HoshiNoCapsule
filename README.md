@@ -1,6 +1,6 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v44-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v45-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20(纯净无统计)-2E9E5B?style=flat-square)](#隐私与联网说明)
@@ -31,7 +31,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-44.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-45.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -64,11 +64,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-44.apk
+# 编译产物：HoshiNoCapsule-45.apk
 ```
 
 ## 近期更新日志
 
+- **v45**：点击水平位置「重置」新增极光液态玻璃二次确认弹窗（取消 / 重置），同时将「重置」胶囊移至左侧标题旁、取消百分比读数单击重置并升级右侧独立宽间距 `‹ / ›` 磨砂胶囊按键，彻底杜绝误触。
 - **v44**：修复在设置页切换深浅模式、圆角风格与主题色彩时页面自动滑回顶部的问题，升级为首帧绘制前锁定原滚动位置与抽屉展开状态的原地无缝重绘，彻底消除回顶与切换闪烁。
 - **v43**：全界面重构为 **Bento 极光棱镜液态玻璃（Aurora Prism Liquid Glass）** 架构，配备纯原生光学折射玻璃卡片、菲涅尔高光描边、三色呼吸极光底幕与 Android 12+ 弹窗窗口背景模糊；桌面首页升级为一屏式对称双速率磨砂舱、`2×2` 双进程健康矩阵、`2×2` 快捷操作磁贴与可展开本机环境/上手指南抽屉；设置页升级为置顶实时联动预览台、对称五合一图标船坞、无关子项自动收纳的排版卡，以及可按版本独立展开的双重折叠磨砂胶囊更新日志。
 - **v42**：状态栏双速率胶囊升级为真像素宽度对称平衡，并在高速流量（`≥ 1.0 MB/s`）时动态点亮主题强调色；`50.00%` 厚胶囊滑块新增中心磁吸、线性马达微震反馈与 `‹ / ›` 长按连续步进；云更新下载框升级为实时百分比厚胶囊进度条。

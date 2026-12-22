@@ -1,6 +1,7 @@
 package com.hoshinocapsule;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -41,6 +42,8 @@ public class SettingsActivity extends Activity {
     private static final long AUTO_REPEAT_INTERVAL_MS = 55L;
 
     private static final String[][] RECENT_LOGS = {
+            {"v45", "重置二次确认弹窗 & 独立磨砂微调键",
+                    "点击水平位置「重置」新增极光液态玻璃二次确认弹窗（取消 / 重置），同时将重置胶囊移至左侧标题旁并升级右侧独立宽间距 ‹ / › 磨砂按键，彻底杜绝误触丢失微调位置。"},
             {"v44", "原地无缝切换外观 & 锁定滚动位置",
                     "切换深浅模式、圆角风格与主题色彩升级为原地无缝重绘，并在首帧上屏前精确锁定原滚动位置与抽屉展开状态，彻底消除切换外观自动跳回顶部与闪屏问题。"},
             {"v43", "Bento 极光棱镜液态玻璃重构",
@@ -73,6 +76,7 @@ public class SettingsActivity extends Activity {
     private Ui ui;
     private String signature;
     private ScrollView mainScroll;
+    private Dialog activeDialog;
     private final Handler repeatHandler = new Handler(Looper.getMainLooper());
 
     // 折叠抽屉状态保持（切换外观或系统配置重建时保持展开项不丢失）
@@ -163,6 +167,7 @@ public class SettingsActivity extends Activity {
         final int savedTopPad = (mainScroll != null) ? mainScroll.getPaddingTop() : 0;
         final int savedBotPad = (mainScroll != null) ? mainScroll.getPaddingBottom() : 0;
         repeatHandler.removeCallbacksAndMessages(null);
+        dismissActiveDialog();
 
         ui = new Ui(this);
         signature = ui.signature();
@@ -192,6 +197,22 @@ public class SettingsActivity extends Activity {
     protected void onStop() {
         super.onStop();
         repeatHandler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        dismissActiveDialog();
+        super.onDestroy();
+    }
+
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            try {
+                if (activeDialog.isShowing()) activeDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            activeDialog = null;
+        }
     }
 
     private void prepareIconBitmaps() {
@@ -760,39 +781,50 @@ public class SettingsActivity extends Activity {
         headRow.setOrientation(LinearLayout.HORIZONTAL);
         headRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        headRow.addView(ui.text(this, "水平中心位置（中线磁吸）", 13.2f, ui.sub, false),
-                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView posLabelTv = ui.text(this, "水平中心位置", 13.2f, ui.sub, false);
+        posLabelTv.setSingleLine(true);
+        headRow.addView(posLabelTv);
 
-        posResetTv = ui.text(this, "重置", 12f, ui.accent, true);
-        posResetTv.setPadding(dp(7), dp(2.5f), dp(7), dp(2.5f));
+        // 重置胶囊移至左侧标题旁，与右侧 ‹ / › 微调区隔开大段安全空白，且显隐绝不挤动微调按钮坐标
+        posResetTv = ui.text(this, "重置", 11.2f, ui.accent, true);
+        posResetTv.setSingleLine(true);
+        posResetTv.setPadding(dp(8.5f), dp(2.5f), dp(8.5f), dp(2.5f));
+        posResetTv.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
         posResetTv.setOnClickListener(v -> {
             Ui.performClickHaptic(v);
-            setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true);
+            showResetPositionConfirmDialog();
         });
-        headRow.addView(posResetTv);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.leftMargin = dp(8);
+        headRow.addView(posResetTv, rlp);
 
-        TextView stepLeft = ui.text(this, "‹", 18.5f, ui.sub, false);
+        headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        int stepW = dp(31);
+        int stepH = dp(26);
+
+        TextView stepLeft = ui.text(this, "‹", 17.5f, ui.text, true);
         stepLeft.setGravity(Gravity.CENTER);
-        stepLeft.setPadding(dp(9), dp(1), dp(6), dp(1));
+        stepLeft.setBackground(ui.podBg(this, 8.5f));
         attachAutoRepeatStep(stepLeft, -STEP_BP);
-        headRow.addView(stepLeft);
+        headRow.addView(stepLeft, new LinearLayout.LayoutParams(stepW, stepH));
 
-        posValueTv = ui.text(this, Ui.formatCardTextPos(initBp), 14f, ui.accent, true);
+        // 百分比读数固定居中宽度并移除单击重置，避免微调 ‹ / › 时误点中间数字导致归零重置
+        posValueTv = ui.text(this, Ui.formatCardTextPos(initBp), 13.6f, ui.accent, true);
+        posValueTv.setSingleLine(true);
         if (Build.VERSION.SDK_INT >= 21) {
             posValueTv.setFontFeatureSettings("tnum");
         }
-        posValueTv.setGravity(Gravity.END);
-        posValueTv.setOnClickListener(v -> {
-            Ui.performClickHaptic(v);
-            setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true);
-        });
+        posValueTv.setMinWidth(dp(60));
+        posValueTv.setGravity(Gravity.CENTER);
         headRow.addView(posValueTv);
 
-        TextView stepRight = ui.text(this, "›", 18.5f, ui.sub, false);
+        TextView stepRight = ui.text(this, "›", 17.5f, ui.text, true);
         stepRight.setGravity(Gravity.CENTER);
-        stepRight.setPadding(dp(6), dp(1), dp(4), dp(1));
+        stepRight.setBackground(ui.podBg(this, 8.5f));
         attachAutoRepeatStep(stepRight, STEP_BP);
-        headRow.addView(stepRight);
+        headRow.addView(stepRight, new LinearLayout.LayoutParams(stepW, stepH));
 
         posSliderSection.addView(headRow);
 
@@ -883,6 +915,20 @@ public class SettingsActivity extends Activity {
         updatePositionReadoutUi(clean);
         Ui.setCardTextPosBp(this, clean, broadcast);
         updateStageExpTextPositions();
+    }
+
+    private void showResetPositionConfirmDialog() {
+        if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+        dismissActiveDialog();
+        String curPos = Ui.formatCardTextPos(Ui.getCardTextPosBp(this));
+        activeDialog = ui.showConfirmDialog(
+                this,
+                "重置水平位置",
+                "确定将当前位置（" + curPos + "）恢复为默认的 50.00% 整卡居中吗？",
+                null,
+                "取消",
+                "重置",
+                () -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
     }
 
     private void updatePositionReadoutUi(int bp) {
