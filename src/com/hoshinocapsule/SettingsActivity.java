@@ -9,6 +9,8 @@ import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -24,17 +26,21 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * 设置页（v41 星流原生极简分组行 + 悬浮圆角弹出菜单 + 内嵌圆点胶囊滑块排版）：
- * - 星河岛显示：单行悬浮下拉选择器（展开卡片样式 / 仪表盘显示内容 / 胶囊速率显示）
- * - 胶囊与卡片图标：内嵌实时星河岛收起态胶囊 + 展开大卡片联动预览台、5 款可视化图标画廊、整卡居中开关与 50.00% 厚胶囊拖动条
- * - 外观：单张分组卡片整合深浅模式（跟随系统 / 浅色 / 深色）、界面风格（Miux / COUI）悬浮菜单与主题颜色
+ * 设置页（v42）：
+ * - 星流原生极简分组行 + 悬浮圆角弹出菜单
+ * - 内嵌实时星河岛收起态胶囊（含高速主题色点亮预览）+ 展开大卡片联动预览台 & 5 款可视化图标画廊
+ * - 整卡绝对居中开关 + 带 50.00% 中心磁吸、线性马达微震反馈与 ‹/› 长按连续步进的厚胶囊滑块
  */
 public class SettingsActivity extends Activity {
     private static final int STEP_BP = 5; // 单次微调 0.05%（5 基点）
+    private static final int SNAP_CENTER_RADIUS_BP = 18; // 手指拖动经过 50.00% ± 0.18% 时轻吸归中
     private static final long DRAG_BROADCAST_INTERVAL_MS = 80L;
+    private static final long AUTO_REPEAT_INITIAL_MS = 320L;
+    private static final long AUTO_REPEAT_INTERVAL_MS = 55L;
 
     private Ui ui;
     private String signature;
+    private final Handler repeatHandler = new Handler(Looper.getMainLooper());
 
     // 实时预览台引用
     private LinearLayout stageExpBox;
@@ -86,6 +92,12 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        repeatHandler.removeCallbacksAndMessages(null);
+    }
+
     private void prepareIconBitmaps() {
         for (int i = 0; i < Ui.DASH_ICON_KEYS.length; i++) {
             String k = Ui.DASH_ICON_KEYS[i];
@@ -135,7 +147,6 @@ public class SettingsActivity extends Activity {
         root.addView(ui.sectionTitle(this, "星河岛显示"));
         LinearLayout displayGroup = ui.groupCard(this);
 
-        // 行 1：展开卡片样式（紧凑单行 / 详情仪表盘）
         int initStyleIdx = Ui.indexOfKey(Ui.CARD_STYLE_KEYS, Ui.getCardStyle(this));
         cardStyleValueTv = createValueLabel(Ui.CARD_STYLE_NAMES[initStyleIdx]);
         LinearLayout styleRow = buildDropdownRow("展开卡片样式", cardStyleValueTv);
@@ -154,7 +165,6 @@ public class SettingsActivity extends Activity {
         displayGroup.addView(styleRow);
         displayGroup.addView(ui.dividerView(this));
 
-        // 行 2：仪表盘显示内容（全部显示 / 上传 + 下载）
         int initMetricIdx = Ui.indexOfKey(Ui.DASH_METRIC_KEYS, Ui.getDashboardMetrics(this));
         dashMetricsValueTv = createValueLabel(Ui.DASH_METRIC_NAMES[initMetricIdx]);
         dashMetricsRow = buildDropdownRow("仪表盘显示内容", dashMetricsValueTv);
@@ -175,7 +185,6 @@ public class SettingsActivity extends Activity {
         displayGroup.addView(dashMetricsRow);
         displayGroup.addView(ui.dividerView(this));
 
-        // 行 3：胶囊速率显示（下载速率 / 上传 + 下载速率 / 上传速率）
         int initCapIdx = Ui.indexOfKey(Ui.CAPSULE_KEYS, Ui.getCapsuleMode(this));
         capsuleModeValueTv = createValueLabel(Ui.CAPSULE_NAMES[initCapIdx]);
         LinearLayout capModeRow = buildDropdownRow("胶囊速率显示", capsuleModeValueTv);
@@ -194,16 +203,14 @@ public class SettingsActivity extends Activity {
         LinearLayout expandedCard = ui.card(this);
         expandedCard.addView(ui.text(this, "胶囊与卡片图标", 16f, ui.text, true));
         TextView iconDesc = ui.text(this,
-                "状态栏胶囊与展开大卡片默认同步换肤；点选图标或滑动位置条即时联动生效",
+                "状态栏胶囊与展开大卡片默认同步换肤；高速流量（≥ 1.0 MB/s）自动点亮胶囊主题色",
                 12f, ui.sub, false);
         iconDesc.setPadding(0, dp(3), 0, dp(11));
         expandedCard.addView(iconDesc);
 
-        // 内嵌曜石黑星河岛实机预览台
         expandedCard.addView(buildLivePreviewStage(), Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(11)));
 
-        // 可视化图标画廊：2 + 2 双列定制矢量徽章卡 + 1 通栏原生应用图标卡
         String curDashIcon = Ui.getDashboardIcon(this);
         final LinearLayout[] iconCards = new LinearLayout[Ui.DASH_ICON_KEYS.length];
         final TextView[] iconCardTitles = new TextView[Ui.DASH_ICON_KEYS.length];
@@ -250,6 +257,7 @@ public class SettingsActivity extends Activity {
                 "按整张展开卡片总宽度绝对居中对齐标题与副标题",
                 centerEnabled,
                 (b, checked) -> {
+                    Ui.performTickHaptic(b);
                     Ui.setCenterCardText(this, checked);
                     if (posSliderSection != null) {
                         posSliderSection.setAlpha(checked ? 1.0f : 0.45f);
@@ -265,11 +273,10 @@ public class SettingsActivity extends Activity {
 
         refreshLivePreviewStage();
 
-        // ─────────────────────── 3. 显示与外观（单张紧凑分组卡片，彻底取代占空间的大色块按钮） ───────────────────────
+        // ─────────────────────── 3. 显示与外观（单张紧凑分组卡片） ───────────────────────
         root.addView(ui.sectionTitle(this, "显示与外观"));
         LinearLayout appearanceGroup = ui.groupCard(this);
 
-        // 行 1：深浅模式（跟随系统 / 浅色 / 深色）—— 1:1 还原图 3 悬浮弹出菜单
         int curModeIdx = Ui.indexOfKey(Ui.MODE_KEYS, Ui.getMode(this));
         final TextView modeValTv = createValueLabel(Ui.MODE_NAMES[curModeIdx]);
         final LinearLayout modeRow = buildDropdownRow("深浅模式", modeValTv);
@@ -286,7 +293,6 @@ public class SettingsActivity extends Activity {
         appearanceGroup.addView(modeRow);
         appearanceGroup.addView(ui.dividerView(this));
 
-        // 行 2：界面风格（Miux（大圆角） / COUI（紧凑））
         int curStyleIdx = Ui.indexOfKey(Ui.STYLE_KEYS, Ui.getStyle(this));
         final TextView uiStyleValTv = createValueLabel(Ui.STYLE_NAMES[curStyleIdx]);
         final LinearLayout uiStyleRow = buildDropdownRow("界面风格", uiStyleValTv);
@@ -303,7 +309,6 @@ public class SettingsActivity extends Activity {
         appearanceGroup.addView(uiStyleRow);
         appearanceGroup.addView(ui.dividerView(this));
 
-        // 行 3：主题颜色（星河蓝 / 星云紫 / 极光青 / 樱花粉，单行紧凑四色圆点）
         LinearLayout colorRow = new LinearLayout(this);
         colorRow.setOrientation(LinearLayout.HORIZONTAL);
         colorRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -327,6 +332,7 @@ public class SettingsActivity extends Activity {
                     ui.dark ? 0xFFFFFFFF : 0xFF17171A));
             dot.setContentDescription(Ui.ACCENT_NAMES[i]);
             dot.setOnClickListener(v -> {
+                Ui.performClickHaptic(v);
                 if (!key.equals(ui.accentKey)) {
                     Ui.setAccent(this, key);
                     recreate();
@@ -358,7 +364,6 @@ public class SettingsActivity extends Activity {
         return tv;
     }
 
-    /** 构建图 3 风格极简单行下拉选择行（左侧标题 + 右侧当前选项文字 + 上下双折线展开图标）。 */
     private LinearLayout buildDropdownRow(String rowTitle, TextView valueTv) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -380,7 +385,7 @@ public class SettingsActivity extends Activity {
         return row;
     }
 
-    /** 构建图 3 风格的「文字左右位置 50.00%」单行标题 + 厚胶囊内嵌圆点滑块。 */
+    /** 构建带中心磁吸微震与 ‹ / › 长按连续步进的 50.00% 厚胶囊滑块区域。 */
     private View buildCardTextPositionSlider(boolean centerEnabled) {
         posSliderSection = new LinearLayout(this);
         posSliderSection.setOrientation(LinearLayout.VERTICAL);
@@ -389,7 +394,6 @@ public class SettingsActivity extends Activity {
 
         int initBp = Ui.getCardTextPosBp(this);
 
-        // 标题行：文字左右位置  ——  [重置]  ‹ 50.00% ›
         LinearLayout headRow = new LinearLayout(this);
         headRow.setOrientation(LinearLayout.HORIZONTAL);
         headRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -399,13 +403,16 @@ public class SettingsActivity extends Activity {
 
         posResetTv = ui.text(this, "重置", 12.5f, ui.accent, true);
         posResetTv.setPadding(dp(8), dp(3), dp(8), dp(3));
-        posResetTv.setOnClickListener(v -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
+        posResetTv.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
+            setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true);
+        });
         headRow.addView(posResetTv);
 
-        TextView stepLeft = ui.text(this, "‹", 18f, ui.sub, false);
+        TextView stepLeft = ui.text(this, "‹", 19f, ui.sub, false);
         stepLeft.setGravity(Gravity.CENTER);
-        stepLeft.setPadding(dp(8), dp(2), dp(6), dp(2));
-        stepLeft.setOnClickListener(v -> nudgePositionBp(-STEP_BP));
+        stepLeft.setPadding(dp(10), dp(2), dp(7), dp(2));
+        attachAutoRepeatStep(stepLeft, -STEP_BP);
         headRow.addView(stepLeft);
 
         posValueTv = ui.text(this, Ui.formatCardTextPos(initBp), 15f, ui.sub, false);
@@ -413,18 +420,20 @@ public class SettingsActivity extends Activity {
             posValueTv.setFontFeatureSettings("tnum");
         }
         posValueTv.setGravity(Gravity.END);
-        posValueTv.setOnClickListener(v -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
+        posValueTv.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
+            setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true);
+        });
         headRow.addView(posValueTv);
 
-        TextView stepRight = ui.text(this, "›", 18f, ui.sub, false);
+        TextView stepRight = ui.text(this, "›", 19f, ui.sub, false);
         stepRight.setGravity(Gravity.CENTER);
-        stepRight.setPadding(dp(6), dp(2), dp(2), dp(2));
-        stepRight.setOnClickListener(v -> nudgePositionBp(STEP_BP));
+        stepRight.setPadding(dp(7), dp(2), dp(4), dp(2));
+        attachAutoRepeatStep(stepRight, STEP_BP);
         headRow.addView(stepRight);
 
         posSliderSection.addView(headRow);
 
-        // 厚圆角胶囊内嵌白圆点拖动条（1:1 对齐图 3「界面缩放」滑块视觉）
         posCapsuleSlider = new CapsuleSliderView(
                 this,
                 ui.dark ? 0x22FFFFFF : 0x1417171A,
@@ -449,6 +458,47 @@ public class SettingsActivity extends Activity {
         return posSliderSection;
     }
 
+    /** 为 ‹ / › 微调按钮绑定单点步进 + 长按连续自动步进 + 线性马达微震反馈（不受 50.00% 磁吸限制）。 */
+    private void attachAutoRepeatStep(final View btn, final int deltaBp) {
+        final Runnable repeatTask = new Runnable() {
+            @Override
+            public void run() {
+                if (!btn.isPressed() || isFinishing()) return;
+                Ui.performTickHaptic(btn);
+                long now = SystemClock.elapsedRealtime();
+                boolean shouldBroadcast = (now - lastDragBroadcastElapsed >= DRAG_BROADCAST_INTERVAL_MS);
+                nudgePositionBp(deltaBp, shouldBroadcast);
+                if (shouldBroadcast) {
+                    lastDragBroadcastElapsed = now;
+                }
+                repeatHandler.postDelayed(this, AUTO_REPEAT_INTERVAL_MS);
+            }
+        };
+
+        btn.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.setPressed(true);
+                v.setAlpha(0.55f);
+                Ui.performTickHaptic(v);
+                nudgePositionBp(deltaBp, true);
+                lastDragBroadcastElapsed = SystemClock.elapsedRealtime();
+                repeatHandler.removeCallbacks(repeatTask);
+                repeatHandler.postDelayed(repeatTask, AUTO_REPEAT_INITIAL_MS);
+                return true;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.setPressed(false);
+                v.setAlpha(1.0f);
+                repeatHandler.removeCallbacks(repeatTask);
+                // 松手时确保最终位置完整广播同步
+                Ui.setCardTextPosBp(SettingsActivity.this, Ui.getCardTextPosBp(SettingsActivity.this), true);
+                lastDragBroadcastElapsed = SystemClock.elapsedRealtime();
+                return true;
+            }
+            return false;
+        });
+    }
+
     private void ensureCenterSwitchEnabled() {
         if (centerTextSwitch != null && !centerTextSwitch.isChecked()) {
             centerTextSwitch.setChecked(true);
@@ -458,9 +508,9 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private void nudgePositionBp(int deltaBp) {
+    private void nudgePositionBp(int deltaBp, boolean broadcast) {
         int cur = Ui.getCardTextPosBp(this);
-        setPositionBpFromControl(cur + deltaBp, true);
+        setPositionBpFromControl(cur + deltaBp, broadcast);
     }
 
     private void setPositionBpFromControl(int targetBp, boolean broadcast) {
@@ -484,7 +534,7 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /** 图 3 原生厚胶囊滑块：圆润跑道底槽 + 主题色填充胶囊 + 胶囊末端内嵌纯白圆点。 */
+    /** 厚胶囊跑道滑块：支持手指经过 50.00% 中心锚点时轻吸归中并触发一次线性马达刻度微震。 */
     private static final class CapsuleSliderView extends View {
         interface Listener {
             void onChanged(int bp, boolean finished);
@@ -501,6 +551,7 @@ public class SettingsActivity extends Activity {
         private final float tickRadiusPx;
         private final Listener listener;
         private int progressBp;
+        private boolean snappedCenterDuringTouch = false;
 
         CapsuleSliderView(Context c, int trackColor, int fillColor, int tickColor,
                           int initialBp, Listener listener) {
@@ -546,20 +597,16 @@ public class SettingsActivity extends Activity {
             float top = cy - r;
             float bottom = cy + r;
 
-            // 1. 完整跑道底槽
             rect.set(0f, top, w, bottom);
             canvas.drawRoundRect(rect, r, r, trackPaint);
 
-            // 2. 50.00% 中心微锚点
             canvas.drawCircle(w * 0.5f, cy, tickRadiusPx, tickPaint);
 
-            // 3. 主题色填充胶囊（最小宽度 2r，保证内嵌白圆点始终完整包裹在胶囊右端）
             float travel = Math.max(1f, w - 2f * r);
             float thumbCx = r + travel * (progressBp / 10000f);
             rect.set(0f, top, Math.min(w, thumbCx + r), bottom);
             canvas.drawRoundRect(rect, r, r, fillPaint);
 
-            // 4. 胶囊右端内嵌纯白圆点
             canvas.drawCircle(thumbCx, cy + 1f, thumbRadiusPx + 0.8f, thumbShadowPaint);
             canvas.drawCircle(thumbCx, cy, thumbRadiusPx, thumbPaint);
         }
@@ -572,6 +619,7 @@ public class SettingsActivity extends Activity {
                 if (parent != null) {
                     parent.requestDisallowInterceptTouchEvent(true);
                 }
+                snappedCenterDuringTouch = (progressBp == Ui.DEFAULT_CARD_TEXT_POS_BP);
                 updateFromTouch(event.getX(), false);
                 return true;
             } else if (action == MotionEvent.ACTION_MOVE) {
@@ -579,6 +627,7 @@ public class SettingsActivity extends Activity {
                 return true;
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 updateFromTouch(event.getX(), true);
+                snappedCenterDuringTouch = false;
                 return true;
             }
             return super.onTouchEvent(event);
@@ -592,7 +641,20 @@ public class SettingsActivity extends Activity {
             float ratio = (x - r) / travel;
             if (ratio < 0f) ratio = 0f;
             if (ratio > 1f) ratio = 1f;
-            int newBp = Ui.clampCardTextPosBp(Math.round(ratio * 10000f));
+            int rawBp = Ui.clampCardTextPosBp(Math.round(ratio * 10000f));
+
+            // 中心 50.00% ± 0.18% 磁吸归中 + 单次线性马达刻度震动反馈
+            int newBp = rawBp;
+            if (Math.abs(rawBp - Ui.DEFAULT_CARD_TEXT_POS_BP) <= SNAP_CENTER_RADIUS_BP) {
+                newBp = Ui.DEFAULT_CARD_TEXT_POS_BP;
+                if (!snappedCenterDuringTouch) {
+                    snappedCenterDuringTouch = true;
+                    Ui.performTickHaptic(this);
+                }
+            } else {
+                snappedCenterDuringTouch = false;
+            }
+
             if (newBp != progressBp || finished) {
                 progressBp = newBp;
                 invalidate();
@@ -603,7 +665,6 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /** 构建内嵌在设置页中的原生星河岛实机联动预览台（顶部收起态主副胶囊 + 按整卡宽度绝对居中的展开大卡片）。 */
     private View buildLivePreviewStage() {
         LinearLayout stage = new LinearLayout(this);
         stage.setOrientation(LinearLayout.VERTICAL);
@@ -617,7 +678,6 @@ public class SettingsActivity extends Activity {
         stageBg.setStroke(Math.max(1, dp(0.9f)), 0x26FFFFFF);
         stage.setBackground(stageBg);
 
-        // 顶部说明角标行
         LinearLayout tagRow = new LinearLayout(this);
         tagRow.setOrientation(LinearLayout.HORIZONTAL);
         tagRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -629,7 +689,6 @@ public class SettingsActivity extends Activity {
         stage.addView(tagRow, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(10)));
 
-        // 状态栏收起态主胶囊 + 右侧副胶囊小圆球
         LinearLayout capRow = new LinearLayout(this);
         capRow.setOrientation(LinearLayout.HORIZONTAL);
         capRow.setGravity(Gravity.CENTER);
@@ -658,7 +717,8 @@ public class SettingsActivity extends Activity {
         hlp.rightMargin = dp(10);
         mainPill.addView(stageCapCameraHole, hlp);
 
-        stageCapRightRate = ui.text(this, "↓3.8MB", 11.5f, 0xFFF5F5FA, true);
+        // 示例速率 ↓3.8MB (>= 1.0 MB/s) 同步展示高速主题强调色点亮效果
+        stageCapRightRate = ui.text(this, "↓3.8MB", 11.5f, islandAccent, true);
         mainPill.addView(stageCapRightRate);
         capRow.addView(mainPill);
 
@@ -677,7 +737,6 @@ public class SettingsActivity extends Activity {
         stage.addView(capRow, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(11)));
 
-        // 展开大卡片模拟框
         stageExpBox = new LinearLayout(this);
         stageExpBox.setOrientation(LinearLayout.VERTICAL);
         int expPad = dp(13);
@@ -823,17 +882,21 @@ public class SettingsActivity extends Activity {
             stageCapCameraHole.setVisibility(View.GONE);
             stageCapRightRate.setVisibility(View.VISIBLE);
             stageCapRightRate.setText("↓ 3.8MB");
+            stageCapRightRate.setTextColor(islandAccent);
         } else if ("up".equals(capMode)) {
             stageCapLeftRate.setVisibility(View.VISIBLE);
             stageCapLeftRate.setText("↑ 24.6KB");
+            stageCapLeftRate.setTextColor(0xFFF5F5FA);
             stageCapCameraHole.setVisibility(View.GONE);
             stageCapRightRate.setVisibility(View.GONE);
         } else {
             stageCapLeftRate.setVisibility(View.VISIBLE);
             stageCapLeftRate.setText("↑24.6KB");
+            stageCapLeftRate.setTextColor(0xFFF5F5FA);
             stageCapCameraHole.setVisibility(View.VISIBLE);
             stageCapRightRate.setVisibility(View.VISIBLE);
             stageCapRightRate.setText("↓3.8MB");
+            stageCapRightRate.setTextColor(islandAccent);
         }
 
         boolean isDash = "dashboard".equals(Ui.getCardStyle(this));
@@ -931,6 +994,7 @@ public class SettingsActivity extends Activity {
         allSubs[idx] = descTv;
 
         card.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
             Ui.setDashboardIcon(this, key);
             for (int k = 0; k < allCards.length; k++) {
                 if (allCards[k] == null) continue;
@@ -982,21 +1046,22 @@ public class SettingsActivity extends Activity {
     private static final String HELP_SUMMARY =
             "1. 在 LSPosed 中启用本模块，作用域勾选「系统界面」与「FlClash」。\n"
                     + "2. 安装或更新模块后，点首页左上角重启图标一键重启系统界面与 FlClash。\n"
-                    + "3. 可在本页点选单行下拉菜单快速切换卡片样式、显示内容、胶囊速率模式及深浅色外观，并通过 50.00% 胶囊滑块按整卡宽度绝对居中或微调标题位置，即时生效。\n"
+                    + "3. 拖动 50.00% 胶囊滑块经过中线可自动轻吸归中并触发微震，按住 ‹ / › 可连续微调；高速下载（≥ 1.0 MB/s）时胶囊右侧网速会自动点亮为当前主题色。\n"
                     + "4. 息屏锁屏期间自动暂停后台跨进程刷新与采样，亮屏瞬间即时恢复；全模块除云更新外无任何后台联网请求。";
 
     private static final String CHANGELOG =
-            "v41：全面重构设置页排版为星流原生紧凑单行下拉样式 + 悬浮圆角弹出菜单（整合展开卡片样式、仪表盘显示内容、胶囊速率显示、深浅模式与界面风格，大幅精简页面高度），并将 50.00% 文字左右位置滑块升级为内嵌白圆点厚胶囊滑块。\n"
-                    + "v40：将展开大卡片标题与副标题升级为按整张卡片总宽度绝对居中（消除左右图标与按钮宽度不对称偏移及详情仪表盘右侧虚占偏移），新增 50.00% 双位小数文字左右位置拖动微调，预览台与真实星河岛同步生效。\n"
-                    + "v39：新增「星芒灵猫」与「跃迁星漩」两款磨砂极光玻璃矢量图标（共 5 款可选）；将设置页升级为内嵌「星河岛实时联动预览台 + 可视化图标画廊卡片」。\n"
-                    + "v38：新增杀后台防「幽灵胶囊」自动回收机制（Service.onDestroy 兜底 + 亮屏动态 setStaleAt 超时保护）；关闭代理新增星河岛原生 Outro「已暂停」丝滑退场提示；新增常驻 SystemUI 配置中转实现 FlClash 冷启动零丢包样式同步。\n"
-                    + "v37：彻底移除匿名使用统计功能及相关联网代码（全模块仅保留云更新一项联网功能）；状态栏胶囊与展开大卡片改为默认同步换肤所选图标。\n"
+            "v42：桌面首页同步改版为紧凑分组行 + 彩色圆点状态标 + 双栏胶囊快捷按钮；状态栏双速率胶囊升级为真像素宽度对称平衡，并在高速流量（≥ 1.0 MB/s）时自动点亮主题强调色；50.00% 厚胶囊滑块新增中心磁吸、线性马达微震反馈与 ‹/› 长按连续步进；云更新弹窗升级为实时百分比厚胶囊进度条。\n"
+                    + "v41：全面重构设置页排版为星流原生紧凑单行下拉样式 + 悬浮圆角弹出菜单，并将 50.00% 文字左右位置滑块升级为内嵌白圆点厚胶囊滑块。\n"
+                    + "v40：将展开大卡片标题与副标题升级为按整张卡片总宽度绝对居中，新增 50.00% 双位小数文字左右位置拖动微调，预览台与真实星河岛同步生效。\n"
+                    + "v39：新增「星芒灵猫」与「跃迁星漩」两款磨砂极光玻璃矢量图标（共 5 款可选）；内嵌星河岛实时联动预览台与可视化图标画廊。\n"
+                    + "v38：新增杀后台防「幽灵胶囊」自动回收机制；关闭代理新增原生 Outro「已暂停」丝滑退场提示；新增常驻 SystemUI 配置中转。\n"
+                    + "v37：彻底移除匿名使用统计功能及相关联网代码；状态栏胶囊与展开大卡片默认同步换肤所选图标。\n"
                     + "v36：新增息屏零唤醒休眠省电机制；优化详情仪表盘空闲 IPC 去重与单线程 Paint 复用。\n"
                     + "v35：修复云更新下载进度弹窗闪退问题，升级后台守护式 Root 静默自更新。\n"
-                    + "v34：修复展开卡片「应用图标」切换无效的问题，扩展为双样式通用。\n"
-                    + "v33：重绘详情仪表盘磨砂极光玻璃矢量徽章；仪表盘显示内容精简为「全部显示」与「上传 + 下载」。\n"
+                    + "v34：修复展开卡片「应用图标」切换无效问题，扩展为双样式通用。\n"
+                    + "v33：重绘磨砂极光玻璃矢量徽章；精简仪表盘显示内容为两项。\n"
                     + "v32：新增「详情仪表盘」展开大卡片样式与「展开卡片文字居中」。\n"
-                    + "v30：新增星河岛胶囊速率显示模式选择，点选即时同步无需重启。";
+                    + "v30：新增星河岛胶囊速率显示模式三选一，即时生效。";
 
     private View infoRow(String label, String detail) {
         LinearLayout col = new LinearLayout(this);

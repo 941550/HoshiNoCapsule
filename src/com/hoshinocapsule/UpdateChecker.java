@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -23,8 +24,8 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 /**
- * 云更新：采用标准 JSONObject 解析更新清单，支持更新日志（notes）、SHA-256 完整性校验、
- * 原子临时文件写入，以及独立后台守护式 Root 静默自更新（覆盖安装后自动重新打开新版界面）。
+ * 云更新：采用标准 JSONObject 解析更新清单，支持实时字节级下载进度回调、更新日志（notes）、
+ * SHA-256 完整性校验、原子临时文件写入，以及独立后台守护式 Root 静默自更新。
  */
 final class UpdateChecker {
     private static final String TAG = IslandModule.TAG;
@@ -54,6 +55,10 @@ final class UpdateChecker {
 
     interface Callback {
         void onResult(Result result);
+    }
+
+    interface ProgressCallback {
+        void onProgress(long downloadedBytes, long totalBytes, String stageText);
     }
 
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor(r -> {
@@ -109,8 +114,8 @@ final class UpdateChecker {
         });
     }
 
-    /** 下载新版本 APK 到缓存，校验 ZIP 头与 SHA-256 后优先尝试脱离当前进程的 Root 静默自更新。 */
-    static void download(Context ctx, Result cachedInfo, Callback cb) {
+    /** 下载新版本 APK 到缓存（实时回传下载进度），校验 ZIP 头与 SHA-256 后优先尝试脱离进程式 Root 静默自更新。 */
+    static void download(Context ctx, Result cachedInfo, ProgressCallback progressCb, Callback cb) {
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final Handler main = new Handler(Looper.getMainLooper());
         WORK.execute(() -> {
@@ -118,6 +123,7 @@ final class UpdateChecker {
             File tmp = new File(app.getCacheDir(), ApkProvider.APK_NAME + ".part");
             File out = new File(app.getCacheDir(), ApkProvider.APK_NAME);
             try {
+                postProgress(main, progressCb, 0L, -1L, "正在连接云更新服务器…");
                 String url = (cachedInfo != null && cachedInfo.url != null) ? cachedInfo.url : "";
                 String expectedSha = (cachedInfo != null && cachedInfo.sha256 != null) ? cachedInfo.sha256 : "";
                 int newCode = cachedInfo != null ? cachedInfo.versionCode : 0;
@@ -139,12 +145,18 @@ final class UpdateChecker {
                     throw new IllegalStateException("下载失败（HTTP " + status + "）");
                 }
 
+                final long contentLen = Build.VERSION.SDK_INT >= 24
+                        ? conn.getContentLengthLong()
+                        : (long) conn.getContentLength();
+                postProgress(main, progressCb, 0L, contentLen, null);
+
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
                 long total = 0L;
+                long lastUiElapsed = 0L;
                 byte[] header = new byte[4];
                 try (InputStream in = conn.getInputStream();
                      FileOutputStream fo = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[16384];
+                    byte[] buf = new byte[8192];
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         if (total < 4) {
@@ -154,6 +166,12 @@ final class UpdateChecker {
                         fo.write(buf, 0, n);
                         md.update(buf, 0, n);
                         total += n;
+
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastUiElapsed >= 45L || (contentLen > 0L && total >= contentLen)) {
+                            lastUiElapsed = now;
+                            postProgress(main, progressCb, total, contentLen, null);
+                        }
                     }
                     fo.getFD().sync();
                 }
@@ -163,6 +181,7 @@ final class UpdateChecker {
                     throw new IllegalStateException("下载的文件不是有效的 APK 安装包");
                 }
 
+                postProgress(main, progressCb, total, total, "正在校验 SHA-256 完整性…");
                 String actualSha = toHex(md.digest());
                 if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
                     tmp.delete();
@@ -174,6 +193,7 @@ final class UpdateChecker {
                     throw new IllegalStateException("写入更新缓存文件失败");
                 }
 
+                postProgress(main, progressCb, total, total, "校验通过，正在启动安装…");
                 install(app, out, newCode, newName, main, cb);
             } catch (Throwable t) {
                 tmp.delete();
@@ -185,6 +205,12 @@ final class UpdateChecker {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private static void postProgress(Handler main, final ProgressCallback cb,
+                                     final long downloaded, final long total, final String stage) {
+        if (cb == null) return;
+        main.post(() -> cb.onProgress(downloaded, total, stage));
     }
 
     private static JSONObject fetchUpdateJson() throws Exception {
@@ -257,11 +283,6 @@ final class UpdateChecker {
         }
     }
 
-    /**
-     * Android 覆盖安装自身包名时，PackageManagerService 会强制杀死旧应用进程导致返回桌面。
-     * 这里将已校验的 APK 写入 `/data/local/tmp` 并派生脱离当前进程的后台 Root 脚本：
-     * 执行流式 `pm install -S <size> -r -d` 并在安装完成后自动通过 `am start` 重新打开新版主界面。
-     */
     private static boolean launchDetachedRootSelfUpdate(File apk) {
         long len = apk.length();
         if (len <= 0) return false;

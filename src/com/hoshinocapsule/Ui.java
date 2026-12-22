@@ -7,17 +7,18 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Paint;
-import android.graphics.drawable.BitmapDrawable;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -32,7 +33,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** 界面配色、悬浮圆角下拉菜单、定制圆角弹窗与复用组件库。 */
+/** 界面配色、触感微震、悬浮圆角下拉菜单、实时厚胶囊下载进度弹窗与复用组件库。 */
 final class Ui {
     static final String[] ACCENT_KEYS = {"blue", "violet", "cyan", "pink"};
     static final String[] ACCENT_NAMES = {"星河蓝（默认）", "星云紫", "极光青", "樱花粉"};
@@ -130,8 +131,30 @@ final class Ui {
         }
     }
 
-    private static int withAlpha(int rgb, int alpha) {
+    static int withAlpha(int rgb, int alpha) {
         return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
+    }
+
+    /** 触发无需额外权限的系统线性马达细腻刻度微震。 */
+    static void performTickHaptic(View v) {
+        if (v == null) return;
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 触发点选确认触感微震。 */
+    static void performClickHaptic(View v) {
+        if (v == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+            } else {
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     static int indexOfKey(String[] keys, String target) {
@@ -421,7 +444,10 @@ final class Ui {
         int size = dp(c, 40);
         int pad = dp(c, 10);
         iv.setPadding(pad, pad, pad, pad);
-        iv.setOnClickListener(click);
+        iv.setOnClickListener(v -> {
+            performClickHaptic(v);
+            if (click != null) click.onClick(v);
+        });
         iv.setLayoutParams(new LinearLayout.LayoutParams(size, size));
         return iv;
     }
@@ -449,9 +475,9 @@ final class Ui {
             return g;
         }
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                dark ? new int[]{0x33FFFFFF, 0x14FFFFFF} : new int[]{0xE6FFFFFF, 0xB0FFFFFF});
+                dark ? new int[]{0x33FFFFFF, 0x14FFFFFF} : new int[]{0xEEFFFFFF, 0xBCFFFFFF});
         g.setCornerRadius(r);
-        g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x2EFFFFFF : 0x80FFFFFF);
+        g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x2EFFFFFF : 0x88FFFFFF);
         return g;
     }
 
@@ -465,8 +491,8 @@ final class Ui {
     }
 
     TextView sectionTitle(Context c, String s) {
-        TextView tv = text(c, s, coui ? 14f : 14.5f, sub, true);
-        tv.setPadding(dp(c, 6), dp(c, 18), 0, dp(c, 8));
+        TextView tv = text(c, s, coui ? 13.5f : 14f, sub, true);
+        tv.setPadding(dp(c, 6), dp(c, 16), 0, dp(c, 8));
         return tv;
     }
 
@@ -481,7 +507,6 @@ final class Ui {
         return box;
     }
 
-    /** 紧凑分组列表卡片（用于单行下拉选择器与紧凑开关组合，行间自然呼吸不松散）。 */
     LinearLayout groupCard(Context c) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -505,30 +530,32 @@ final class Ui {
     View primaryButton(Context c, String label, View.OnClickListener click) {
         TextView b = new TextView(c);
         b.setText(label);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         b.setTextColor(accent);
         b.getPaint().setFakeBoldText(true);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(0, dp(c, 15), 0, dp(c, 15));
-        b.setBackground(glass(c, radius + dp(c, 12)));
+        b.setSingleLine(true);
+        b.setPadding(dp(c, 10), dp(c, 13.5f), dp(c, 10), dp(c, 13.5f));
+        b.setBackground(glass(c, radius + dp(c, 8)));
         if (!coui) {
-            b.setElevation(dp(c, 1.5f));
+            b.setElevation(dp(c, 1.2f));
         }
-        b.setOnClickListener(click);
+        b.setOnClickListener(v -> {
+            performClickHaptic(v);
+            if (click != null) click.onClick(v);
+        });
         return b;
     }
 
-    // ─────────────────────── 悬浮圆角弹出选择菜单（对齐星流原生单行下拉菜单视觉） ───────────────────────
+    // ─────────────────────── 悬浮圆角弹出选择菜单 ───────────────────────
 
-    /**
-     * 在单行设置项右下方（底部空间不足时自动上翻）弹出高质感圆角悬浮菜单，选中项带内嵌胶囊高亮底色。
-     */
     PopupWindow showDropdownPopup(Context ctx, final View anchorRow,
                                   String[] options, int selectedIdx,
                                   final OptionCallback cb) {
         if (options == null || options.length == 0 || anchorRow == null) {
             return null;
         }
+        performTickHaptic(anchorRow);
         final int shadowPad = dp(ctx, 10);
         FrameLayout outer = new FrameLayout(ctx);
         outer.setPadding(shadowPad, shadowPad, shadowPad, shadowPad);
@@ -548,7 +575,6 @@ final class Ui {
             menuCard.setElevation(dp(ctx, 14));
         }
 
-        // 根据最长选项文字动态计算舒适菜单宽度（最小 178dp，避免折行或过窄）
         Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         measurePaint.setTextSize(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, 15.5f, ctx.getResources().getDisplayMetrics()));
@@ -587,6 +613,7 @@ final class Ui {
                 item.setBackground(roundRing(accentSoft, itemRadius, 0, 0));
             }
             item.setOnClickListener(v -> {
+                performClickHaptic(v);
                 popup.dismiss();
                 if (cb != null) cb.onSelect(idx);
             });
@@ -602,7 +629,6 @@ final class Ui {
         outer.addView(menuCard, new FrameLayout.LayoutParams(
                 targetMenuW, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        // 展开期间高亮当前行，收起后平滑恢复
         final android.graphics.drawable.Drawable prevBg = anchorRow.getBackground();
         anchorRow.setBackground(roundRing(
                 dark ? 0x16FFFFFF : 0x09000000, dp(ctx, 12), 0, 0));
@@ -641,7 +667,7 @@ final class Ui {
         return popup;
     }
 
-    // ─────────────────────── 定制圆角弹窗系统（替代原生 AlertDialog） ───────────────────────
+    // ─────────────────────── 定制圆角弹窗系统（含实时厚胶囊下载进度弹窗） ───────────────────────
 
     private Dialog createBaseDialog(Activity act, LinearLayout contentBox, boolean cancelable) {
         final Dialog dialog = new Dialog(act);
@@ -715,7 +741,10 @@ final class Ui {
         }
         btn.setTextColor(fgColor);
         btn.setBackground(roundRing(bgColor, pillRadius, 0, 0));
-        btn.setOnClickListener(click);
+        btn.setOnClickListener(v -> {
+            performClickHaptic(v);
+            if (click != null) click.onClick(v);
+        });
         return btn;
     }
 
@@ -853,6 +882,7 @@ final class Ui {
             }
 
             item.setOnClickListener(v -> {
+                performClickHaptic(v);
                 dialog.dismiss();
                 if (cb != null) cb.onSelect(idx);
             });
@@ -868,33 +898,183 @@ final class Ui {
         return dialog;
     }
 
-    Dialog showLoadingDialog(Activity act, String titleStr, String messageStr) {
+    /** 厚胶囊跑道进度视图（用于云更新实时下载百分比展示，视觉与设置页厚胶囊滑块同源统一）。 */
+    private static final class CapsuleProgressView extends View {
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clipPath = new Path();
+        private final RectF rect = new RectF();
+        private float fraction = 0f;
+
+        CapsuleProgressView(Context c, int trackColor, int fillColor) {
+            super(c);
+            trackPaint.setStyle(Paint.Style.FILL);
+            trackPaint.setColor(trackColor);
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(fillColor);
+
+            dotPaint.setStyle(Paint.Style.FILL);
+            dotPaint.setColor(0xE6FFFFFF);
+        }
+
+        void setFraction(float f) {
+            float clamped = f < 0f ? 0f : (f > 1f ? 1f : f);
+            if (Math.abs(clamped - this.fraction) > 0.0005f) {
+                this.fraction = clamped;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float r = h * 0.5f;
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, r, r, trackPaint);
+
+            if (fraction <= 0.002f) return;
+
+            int save = canvas.save();
+            clipPath.reset();
+            clipPath.addRoundRect(rect, r, r, Path.Direction.CW);
+            canvas.clipPath(clipPath);
+
+            float fillRight = Math.max(h, w * fraction);
+            if (fraction < 1f && w * fraction < h) {
+                fillRight = Math.max(dp(getContext(), 8), w * fraction);
+            }
+            rect.set(0f, 0f, fillRight, h);
+            canvas.drawRoundRect(rect, r, r, fillPaint);
+
+            if (fillRight >= h * 0.95f) {
+                float dotR = h * 0.25f;
+                canvas.drawCircle(fillRight - r, r, dotR, dotPaint);
+            }
+            canvas.restoreToCount(save);
+        }
+    }
+
+    /** 云更新实时下载与静默安装弹窗句柄。 */
+    static final class ProgressDialogHandle {
+        final Dialog dialog;
+        private final TextView titleTv;
+        private final CapsuleProgressView barView;
+        private final LinearLayout statsRow;
+        private final TextView detailTv;
+        private final TextView percentTv;
+        private final ProgressBar installSpinner;
+        private final TextView installNoteTv;
+
+        ProgressDialogHandle(Dialog dialog, TextView titleTv, CapsuleProgressView barView,
+                             LinearLayout statsRow, TextView detailTv, TextView percentTv,
+                             ProgressBar installSpinner, TextView installNoteTv) {
+            this.dialog = dialog;
+            this.titleTv = titleTv;
+            this.barView = barView;
+            this.statsRow = statsRow;
+            this.detailTv = detailTv;
+            this.percentTv = percentTv;
+            this.installSpinner = installSpinner;
+            this.installNoteTv = installNoteTv;
+        }
+
+        void update(long downloaded, long total, String stageNote) {
+            if (dialog == null || !dialog.isShowing()) return;
+            if (total > 0L) {
+                float frac = Math.min(1f, Math.max(0f, (float) downloaded / (float) total));
+                barView.setFraction(frac);
+                percentTv.setText(Math.round(frac * 100f) + "%");
+                if (stageNote != null && !stageNote.isEmpty()) {
+                    detailTv.setText(stageNote);
+                } else {
+                    detailTv.setText(formatBytes(downloaded) + " / " + formatBytes(total));
+                }
+            } else {
+                barView.setFraction(downloaded > 0L ? 0.35f : 0.06f);
+                percentTv.setText(downloaded > 0L ? formatBytes(downloaded) : "…");
+                detailTv.setText((stageNote != null && !stageNote.isEmpty()) ? stageNote : "正在下载安装包…");
+            }
+        }
+
+        void switchToInstalling(String newTitle, String note) {
+            if (dialog == null || !dialog.isShowing()) return;
+            titleTv.setText(newTitle);
+            barView.setFraction(1f);
+            percentTv.setText("100%");
+            barView.setVisibility(View.GONE);
+            statsRow.setVisibility(View.GONE);
+            installSpinner.setVisibility(View.VISIBLE);
+            installNoteTv.setText(note);
+            installNoteTv.setVisibility(View.VISIBLE);
+        }
+
+        private static String formatBytes(long b) {
+            if (b < 1024L) return b + " B";
+            if (b < 1024L * 1024L) return String.format(Locale.US, "%.0f KB", b / 1024.0);
+            return String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0));
+        }
+    }
+
+    ProgressDialogHandle showDownloadProgressDialog(Activity act, String titleStr, String initialDetail) {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, false);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        ProgressBar pb = new ProgressBar(act);
+        ProgressBar spinner = new ProgressBar(act);
         if (Build.VERSION.SDK_INT >= 21) {
-            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
         }
-        int pSize = dp(act, 36);
-        box.addView(pb, new LinearLayout.LayoutParams(pSize, pSize));
+        spinner.setVisibility(View.GONE);
+        int spSize = dp(act, 34);
+        box.addView(spinner, lp(spSize, spSize, 0, dp(act, 12)));
 
-        TextView title = text(act, titleStr, 17f, text, true);
-        title.setGravity(Gravity.CENTER);
-        box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 14), 0));
+        TextView titleTv = text(act, titleStr, 18.5f, text, true);
+        titleTv.setGravity(Gravity.CENTER);
+        box.addView(titleTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        if (messageStr != null && !messageStr.isEmpty()) {
-            TextView msg = text(act, messageStr, 13f, sub, false);
-            msg.setGravity(Gravity.CENTER);
-            msg.setLineSpacing(0, 1.25f);
-            box.addView(msg, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 6), dp(act, 4)));
+        CapsuleProgressView barView = new CapsuleProgressView(
+                act,
+                dark ? 0x22FFFFFF : 0x1417171A,
+                dark ? accent : accentFill);
+        box.addView(barView, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(act, 22), dp(act, 18), dp(act, 10)));
+
+        LinearLayout statsRow = new LinearLayout(act);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView detailTv = text(act, initialDetail == null ? "准备下载…" : initialDetail, 12.5f, sub, false);
+        detailTv.setSingleLine(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            detailTv.setFontFeatureSettings("tnum");
         }
+        statsRow.addView(detailTv, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView percentTv = text(act, "0%", 13.5f, accent, true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            percentTv.setFontFeatureSettings("tnum");
+        }
+        statsRow.addView(percentTv);
+        box.addView(statsRow, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(act, 4)));
+
+        TextView installNoteTv = text(act, "", 13f, sub, false);
+        installNoteTv.setGravity(Gravity.CENTER);
+        installNoteTv.setLineSpacing(0, 1.25f);
+        installNoteTv.setVisibility(View.GONE);
+        box.addView(installNoteTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 10), dp(act, 4)));
 
         dialog.show();
-        return dialog;
+        return new ProgressDialogHandle(dialog, titleTv, barView, statsRow,
+                detailTv, percentTv, spinner, installNoteTv);
     }
 
     static String versionOf(Context c, String pkg) {

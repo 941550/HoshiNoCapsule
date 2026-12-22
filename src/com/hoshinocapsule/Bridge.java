@@ -49,7 +49,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 在 FlClash 进程里把前台通知里的实时网速投送到星河岛。
- * - 顶部状态栏胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动；
+ * - 顶部状态栏胶囊真像素测量挖孔左右平衡 + 高速流量（>= 1.0 MB/s）主题强调色动态点亮；
+ * - 顶部胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动；
  * - 展开大卡片标题与副标题按整卡宽度绝对居中（默认 50.00%，支持 0.00%–100.00% 连续无极微调）；
  * - 亮屏动态 setStaleAt 超时防杀后台幽灵胶囊，息屏前自动解除超时并进入零唤醒深度休眠；
  * - 关闭代理时播放原生 Outro 丝滑收尾动画；
@@ -71,8 +72,6 @@ final class Bridge {
     private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
 
     private static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
-    private static final int ICON_WIDTH_DIGITS = 3;
-    private static final int MAX_BALANCE_PAD = 16;
     private static final long UI_LEASE_MS = 8000L;
     /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收幽灵胶囊）。 */
     private static final long STALE_TIMEOUT_MS = 25000L;
@@ -83,6 +82,11 @@ final class Bridge {
 
     private static final int CPU_CORES = Math.max(1, Runtime.getRuntime().availableProcessors());
     private static final long PAGE_SIZE = resolvePageSize();
+
+    /** 状态栏收起态双速率胶囊左侧图标等效槽位宽度（dp）与文字字号（sp），用于挖孔左右真像素平衡。 */
+    private static final float CAPSULE_ICON_SLOT_DP = 24.5f;
+    private static final float MAX_CAPSULE_BALANCE_DP = 108.0f;
+    private static final float CAPSULE_RATE_SP = 12.5f;
 
     /** 星流展开卡片外边距、头部文本起点及字号（用于整卡宽度绝对居中与 0.01% 精度水平定位测量）。 */
     private static final float CARD_OUTER_MARGIN_DP = 12.0f;
@@ -98,9 +102,14 @@ final class Bridge {
     });
     private static final AtomicBoolean RETRY_SCHEDULED = new AtomicBoolean(false);
 
-    /** 仅在单线程 WORK 上复用的文字测量画笔与空白字符宽度缓存，消除每秒 GC 分配。 */
+    /** 仅在单线程 WORK 上复用的文字测量画笔、空白宽度缓存与求解缓冲数组，彻底消除每秒 GC 分配。 */
+    private static final Paint CAPSULE_PAINT = createMeasurePaint(true);
     private static final Paint TITLE_PAINT = createMeasurePaint(true);
     private static final Paint SUB_PAINT = createMeasurePaint(false);
+    private static final int[] SPACE_COUNTS_BUF = new int[3];
+
+    private static float cachedCapPxSize = -1f;
+    private static float cachedCapFigW, cachedCapSpW, cachedCapHairW;
     private static float cachedTitlePxSize = -1f;
     private static float cachedTitleFigW, cachedTitleSpW, cachedTitleHairW;
     private static float cachedSubPxSize = -1f;
@@ -462,8 +471,62 @@ final class Bridge {
     }
 
     /**
-     * 按整卡宽度百分比（posBp / 10000，默认 5000 = 50.00% 整卡绝对正中）计算展开卡片头部文字位置，
-     * 通过最优空白组合求解（U+200B 零宽防裁锚点 + U+2007 / U+0020 / U+200A 亚像素级最优拟合）实现无极平滑移动。
+     * 共享亚像素最优空白组合求解器（零堆分配）：用 (U+2007, U+0020, U+200A) 拟合目标像素宽度 padPx，
+     * 将最佳个数写入 outCounts[0..2]，返回值表示是否存在非零空白填充。
+     */
+    private static boolean solveOptimalSpaces(float padPx, float figW, float spW, float hairW,
+                                              int totalBudget, int[] outCounts) {
+        outCounts[0] = 0;
+        outCounts[1] = 0;
+        outCounts[2] = 0;
+        if (padPx <= 0.5f || figW <= 1f || totalBudget <= 0) {
+            return false;
+        }
+
+        int approxFig = Math.min(totalBudget, (int) (padPx / figW));
+        int minFig = Math.max(0, approxFig - 1);
+        int maxFig = Math.min(totalBudget, approxFig + 1);
+
+        int bestFig = 0;
+        int bestSp = 0;
+        int bestHair = 0;
+        float bestErr = padPx;
+
+        for (int nf = minFig; nf <= maxFig; nf++) {
+            float afterFig = padPx - nf * figW;
+            if (afterFig < -figW * 0.6f) continue;
+            int remBudget1 = totalBudget - nf;
+            int maxSp = (spW > 0.5f)
+                    ? Math.min(remBudget1, Math.min(5, Math.max(0, (int) (afterFig / spW) + 1)))
+                    : 0;
+            for (int ns = 0; ns <= maxSp; ns++) {
+                float afterSp = afterFig - ns * spW;
+                int remBudget2 = remBudget1 - ns;
+                int nh = 0;
+                if (remBudget2 > 0 && hairW > 0.3f && afterSp > 0f) {
+                    nh = Math.min(remBudget2, Math.max(0, Math.round(afterSp / hairW)));
+                }
+                float err = Math.abs((nf * figW + ns * spW + nh * hairW) - padPx);
+                if (err < bestErr) {
+                    bestErr = err;
+                    bestFig = nf;
+                    bestSp = ns;
+                    bestHair = nh;
+                }
+            }
+        }
+
+        if (bestFig == 0 && bestSp == 0 && bestHair == 0) {
+            return false;
+        }
+        outCounts[0] = bestFig;
+        outCounts[1] = bestSp;
+        outCounts[2] = bestHair;
+        return true;
+    }
+
+    /**
+     * 按整卡宽度百分比（posBp / 10000，默认 5000 = 50.00% 整卡绝对正中）计算展开卡片头部文字位置。
      */
     private static String positionCardLine(String raw, boolean isTitle, float rightReservedDp,
                                            int posBp, int maxChars) {
@@ -510,11 +573,6 @@ final class Bridge {
                 hairW = cachedSubHairW;
             }
 
-            if (figW <= 1f) {
-                return trim(raw, maxChars);
-            }
-
-            // 整卡宽度坐标系：0.00% 为卡片左外缘，50.00% 为整张卡片几何正中轴线，100.00% 为卡片右外缘
             float cardLeftX = CARD_OUTER_MARGIN_DP * density;
             float cardWidthPx = Math.max(1f, baseWidth - 2f * cardLeftX);
             float ratio = clampPosBp(posBp) / 10000f;
@@ -530,63 +588,110 @@ final class Bridge {
                 desiredStartX = maxStartX;
             }
             float padPx = desiredStartX - textStartX;
-            if (padPx <= 0.5f) {
-                return trim(raw, maxChars);
-            }
-
             int totalBudget = Math.max(0, maxChars - raw.length() - 1);
-            if (totalBudget == 0) {
+            if (!solveOptimalSpaces(padPx, figW, spW, hairW, totalBudget, SPACE_COUNTS_BUF)) {
                 return trim(raw, maxChars);
             }
 
-            // 亚像素最优空白组合求解（零对象分配，无硬性上限截断，确保 0.01% 拖动连续顺滑）
-            int approxFig = Math.min(totalBudget, (int) (padPx / figW));
-            int minFig = Math.max(0, approxFig - 1);
-            int maxFig = Math.min(totalBudget, approxFig + 1);
+            int nFig = SPACE_COUNTS_BUF[0];
+            int nSp = SPACE_COUNTS_BUF[1];
+            int nHair = SPACE_COUNTS_BUF[2];
 
-            int bestFig = 0;
-            int bestSp = 0;
-            int bestHair = 0;
-            float bestErr = padPx;
-
-            for (int nf = minFig; nf <= maxFig; nf++) {
-                float afterFig = padPx - nf * figW;
-                if (afterFig < -figW * 0.6f) continue;
-                int remBudget1 = totalBudget - nf;
-                int maxSp = (spW > 0.5f)
-                        ? Math.min(remBudget1, Math.min(5, Math.max(0, (int) (afterFig / spW) + 1)))
-                        : 0;
-                for (int ns = 0; ns <= maxSp; ns++) {
-                    float afterSp = afterFig - ns * spW;
-                    int remBudget2 = remBudget1 - ns;
-                    int nh = 0;
-                    if (remBudget2 > 0 && hairW > 0.3f && afterSp > 0f) {
-                        nh = Math.min(remBudget2, Math.max(0, Math.round(afterSp / hairW)));
-                    }
-                    float err = Math.abs((nf * figW + ns * spW + nh * hairW) - padPx);
-                    if (err < bestErr) {
-                        bestErr = err;
-                        bestFig = nf;
-                        bestSp = ns;
-                        bestHair = nh;
-                    }
-                }
-            }
-
-            if (bestFig == 0 && bestSp == 0 && bestHair == 0) {
-                return trim(raw, maxChars);
-            }
-
-            StringBuilder sb = new StringBuilder(1 + bestFig + bestSp + bestHair + raw.length());
+            StringBuilder sb = new StringBuilder(1 + nFig + nSp + nHair + raw.length());
             sb.append('\u200B');
-            for (int i = 0; i < bestFig; i++) sb.append('\u2007');
-            for (int i = 0; i < bestSp; i++) sb.append(' ');
-            for (int i = 0; i < bestHair; i++) sb.append('\u200A');
+            for (int i = 0; i < nFig; i++) sb.append('\u2007');
+            for (int i = 0; i < nSp; i++) sb.append(' ');
+            for (int i = 0; i < nHair; i++) sb.append('\u200A');
             sb.append(raw);
             return trim(sb.toString(), maxChars);
         } catch (Throwable t) {
             return trim(raw, maxChars);
         }
+    }
+
+    /**
+     * 状态栏双速率胶囊真像素对称平衡：按真实渲染字宽（区分窄小数点 `.` 与宽字母 `M/K`）+ 左侧图标槽位像素宽度，
+     * 在右侧下行速率末尾补齐亚像素空白与零宽收尾锚点（防止行尾空白塌陷），让居中挖孔左右像素级对称。
+     */
+    private static String balanceCapsuleRightByPixel(String upText, String downText) {
+        if (downText == null || downText.isEmpty()) return "";
+        Context ctx = appCtx;
+        if (ctx == null) return downText;
+        try {
+            DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            float density = dm.density;
+            if (density <= 0f) return downText;
+
+            float capPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, CAPSULE_RATE_SP, dm);
+            if (Math.abs(capPx - cachedCapPxSize) > 0.01f) {
+                CAPSULE_PAINT.setTextSize(capPx);
+                cachedCapFigW = CAPSULE_PAINT.measureText("\u2007");
+                cachedCapSpW = CAPSULE_PAINT.measureText(" ");
+                cachedCapHairW = CAPSULE_PAINT.measureText("\u200A");
+                cachedCapPxSize = capPx;
+            }
+
+            float leftPx = (upText == null ? 0f : CAPSULE_PAINT.measureText(upText))
+                    + (CAPSULE_ICON_SLOT_DP * density);
+            float rightPx = CAPSULE_PAINT.measureText(downText);
+            float padPx = Math.min(MAX_CAPSULE_BALANCE_DP * density, leftPx - rightPx);
+
+            int budget = Math.max(0, 128 - downText.length() - 1);
+            if (!solveOptimalSpaces(padPx, cachedCapFigW, cachedCapSpW, cachedCapHairW,
+                    budget, SPACE_COUNTS_BUF)) {
+                return downText;
+            }
+
+            int nFig = SPACE_COUNTS_BUF[0];
+            int nSp = SPACE_COUNTS_BUF[1];
+            int nHair = SPACE_COUNTS_BUF[2];
+
+            StringBuilder sb = new StringBuilder(downText.length() + nFig + nSp + nHair + 1);
+            sb.append(downText);
+            for (int i = 0; i < nFig; i++) sb.append('\u2007');
+            for (int i = 0; i < nSp; i++) sb.append(' ');
+            for (int i = 0; i < nHair; i++) sb.append('\u200A');
+            sb.append('\u200B');
+            return sb.toString();
+        } catch (Throwable t) {
+            return downText;
+        }
+    }
+
+    /** 判定网速是否达到高速状态（>= 1.0 MB/s），用于动态点亮胶囊右侧速率的主题强调色。 */
+    static boolean isHighSpeedRate(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        int split = 0;
+        int len = raw.length();
+        while (split < len) {
+            char c = raw.charAt(split);
+            if ((c >= '0' && c <= '9') || c == '.') {
+                split++;
+            } else {
+                break;
+            }
+        }
+        if (split == 0 || split >= len) return false;
+        double val;
+        try {
+            val = Double.parseDouble(raw.substring(0, split));
+        } catch (Throwable t) {
+            return false;
+        }
+        if (val <= 0.0) return false;
+        String unit = raw.substring(split).trim().toUpperCase(Locale.US);
+        if (unit.startsWith("GB") || unit.startsWith("GIB")
+                || unit.startsWith("TB") || unit.startsWith("TIB")
+                || "G".equals(unit)) {
+            return true;
+        }
+        if (unit.startsWith("MB") || unit.startsWith("MIB") || "M".equals(unit)) {
+            return val >= 1.0;
+        }
+        if (unit.startsWith("KB") || unit.startsWith("KIB") || "K".equals(unit)) {
+            return val >= 1024.0;
+        }
+        return false;
     }
 
     /** 格式化仪表盘运行时长文案。 */
@@ -749,7 +854,6 @@ final class Bridge {
                     String action = intent.getAction();
                     if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                         screenInteractive = false;
-                        // 息屏前补发一帧不带 staleAt 的挂起态，防止锁屏休眠期间因超时被清除，随后彻底零唤醒休眠
                         if (proxyRunning && activityActive) {
                             pendingSleepHold = true;
                             pushedSignature = null;
@@ -881,7 +985,6 @@ final class Bridge {
                 return;
             }
 
-            // 入口级零分配短路：原始通知文本一字未变且仍在保活窗口内时，直接跳过后台线程池派发
             if (sameRaw && activityActive && !suppressed && !uiSub) {
                 boolean isDash = "dashboard".equals(cardStyle);
                 long curMin = (proxyStartElapsed > 0L && nowElapsed > proxyStartElapsed)
@@ -1015,7 +1118,6 @@ final class Bridge {
                 }
             }
 
-            // 紧凑单行与详情仪表盘全字段渲染签名比对：画面未变且未到 staleAt 续期节点时跳过跨进程 IPC
             String sig = mode + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
                     + accent + '|' + centerText + '|' + posBp + '|' + title + '|'
                     + (actionLabel == null ? "" : actionLabel) + '|'
@@ -1029,16 +1131,20 @@ final class Bridge {
 
             String upText = "↑" + upRaw;
             String downText = "↓" + downRaw;
+            int accentArgb = Icons.dashboardAccentColor(accent);
 
             Capsule.Builder capsuleBuilder = new Capsule.Builder(resolveCapsuleImage(dIcon, accent));
             if ("down".equals(mode)) {
-                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(downText, 64)));
+                Integer trailColor = isHighSpeedRate(downRaw) ? Integer.valueOf(accentArgb) : null;
+                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(downText, 64), trailColor));
             } else if ("up".equals(mode)) {
-                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(upText, 64)));
+                Integer trailColor = isHighSpeedRate(upRaw) ? Integer.valueOf(accentArgb) : null;
+                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(upText, 64), trailColor));
             } else {
                 capsuleBuilder.setLabel(trim(upText, 32));
-                String balanced = balanceRight(upText, downText);
-                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(balanced, 512)));
+                String balanced = balanceCapsuleRightByPixel(upText, downText);
+                Integer trailColor = isHighSpeedRate(downRaw) ? Integer.valueOf(accentArgb) : null;
+                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(balanced, 512), trailColor));
             }
             Capsule capsule = capsuleBuilder.build();
 
@@ -1046,7 +1152,6 @@ final class Bridge {
             IslandImage cardImg = resolveCardImage(dIcon, accent);
             IslandCard builtCard;
             if (isDashboard) {
-                // 详情仪表盘「暂停」按钮位于底部通栏（LoneFill.FULL），头部右侧无按钮占位，仅保留整卡右内边距
                 String dashTitle = centerText
                         ? positionCardLine(title, true, CARD_INNER_EDGE_DP, posBp, 128)
                         : trim(title, 128);
@@ -1099,13 +1204,12 @@ final class Bridge {
                 builtCard = gc.build();
             }
 
-            // 紧凑单行与详情仪表盘统一绑定 4 套主题强调色
             IslandActivity.Builder builder =
                     new IslandActivity.Builder(CARD_ID, capsule, builtCard)
                             .setPriority(Priority.DEFAULT)
                             .setAlertOnStart(false)
                             .setAlertOnUpdate(false)
-                            .setAccentColor(Icons.dashboardAccentColor(accent))
+                            .setAccentColor(accentArgb)
                             .setLandscapeText(trim(rawSubtitle, 32))
                             .setContentDescription("网速 " + rawSubtitle);
             if (screenInteractive && !sleepHold) {
@@ -1250,27 +1354,6 @@ final class Bridge {
             sb.append(down).append(" ↓");
         }
         return sb.toString();
-    }
-
-    private static String balanceRight(String upText, String downText) {
-        int leftWidth = textWidth(upText) + ICON_WIDTH_DIGITS;
-        int rightWidth = textWidth(downText);
-        int pad = Math.min(MAX_BALANCE_PAD, leftWidth - rightWidth);
-        if (pad <= 0) return downText;
-        StringBuilder sb = new StringBuilder(downText.length() + pad);
-        sb.append(downText);
-        for (int i = 0; i < pad; i++) sb.append('\u2007');
-        return sb.toString();
-    }
-
-    private static int textWidth(String s) {
-        if (s == null) return 0;
-        int w = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            w += (c > 0x2E7F) ? 2 : 1;
-        }
-        return w;
     }
 
     private static final class Cb extends IslandCallback {
