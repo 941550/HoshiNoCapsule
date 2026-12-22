@@ -1,8 +1,10 @@
 package com.hoshinocapsule;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.CompoundButton;
@@ -12,10 +14,30 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-/** 设置页：星河岛展开卡片样式（紧凑单行 / 详情仪表盘、显示内容二选一）、胶囊与卡片统一图标、胶囊速率模式、文字居中开关与外观主题。 */
+/**
+ * 设置页：
+ * - 星河岛展开卡片样式（紧凑单行 / 详情仪表盘、显示内容二选一）
+ * - 胶囊速率模式
+ * - 胶囊与卡片图标（内置实时星河岛收起态胶囊 + 展开大卡片联动预览台 & 可视化图标画廊卡片）
+ * - 文字居中开关与外观主题
+ */
 public class SettingsActivity extends Activity {
     private Ui ui;
     private String signature;
+
+    // 实时预览台引用（切换本页任意星河岛设置项时均实时联动刷新）
+    private ImageView stageCapIconView;
+    private ImageView stageSubPillIconView;
+    private ImageView stageExpIconView;
+    private TextView stageActiveTagView;
+    private TextView stageCapLeftRate;
+    private View stageCapCameraHole;
+    private TextView stageCapRightRate;
+    private TextView stageExpTitleView;
+    private TextView stageExpSubtitleView;
+    private TextView stageExpStopBtn;
+    private LinearLayout stageDashTilesBox;
+    private final Bitmap[] previewIconBitmaps = new Bitmap[Ui.DASH_ICON_KEYS.length];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -24,6 +46,7 @@ public class SettingsActivity extends Activity {
         setTheme(ui.activityThemeRes());
         super.onCreate(savedInstanceState);
         ui.setupStatusBar(this);
+        prepareIconBitmaps();
         setContentView(buildUi());
     }
 
@@ -33,6 +56,24 @@ public class SettingsActivity extends Activity {
         if (ui == null || !new Ui(this).signature().equals(signature)) {
             recreate();
         }
+    }
+
+    private void prepareIconBitmaps() {
+        for (int i = 0; i < Ui.DASH_ICON_KEYS.length; i++) {
+            String k = Ui.DASH_ICON_KEYS[i];
+            if ("app".equals(k)) {
+                previewIconBitmaps[i] = Icons.appIconBadgeForPreview(this, IslandModule.FLCLASH, ui.accentKey);
+            } else {
+                previewIconBitmaps[i] = Icons.dashboardBadge(k, ui.accentKey);
+            }
+        }
+    }
+
+    private int iconIndexOf(String key) {
+        for (int i = 0; i < Ui.DASH_ICON_KEYS.length; i++) {
+            if (Ui.DASH_ICON_KEYS[i].equals(key)) return i;
+        }
+        return 0;
     }
 
     private int dp(float v) {
@@ -104,6 +145,7 @@ public class SettingsActivity extends Activity {
                     applySelectPill(csBtns[k], on);
                 }
                 dashBox.setAlpha("dashboard".equals(key) ? 1.0f : 0.55f);
+                refreshLivePreviewStage();
             });
             csRow.addView(btn, Ui.half(this, i == 0));
         }
@@ -186,6 +228,7 @@ public class SettingsActivity extends Activity {
                             on ? Math.max(1, dp(0.8f)) : 0,
                             ui.accentBorder));
                 }
+                refreshLivePreviewStage();
             });
             dashBox.addView(mRow);
         }
@@ -258,58 +301,82 @@ public class SettingsActivity extends Activity {
                             on ? Math.max(1, dp(0.8f)) : 0,
                             ui.accentBorder));
                 }
+                refreshLivePreviewStage();
             });
             capsuleCard.addView(row);
         }
         root.addView(capsuleCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(12), 0));
 
-        // 3. 胶囊与卡片统一图标 + 展开卡片文字居中（无冗余图标开关，胶囊与展开卡片默认同步换肤）
+        // 3. 胶囊与卡片图标（内置实时星河岛收起态胶囊 + 展开大卡片联动预览台 & 5 款可视化图标卡片）
         LinearLayout expandedCard = ui.card(this);
         expandedCard.addView(ui.text(this, "胶囊与卡片图标", 16f, ui.text, true));
         TextView iconDesc = ui.text(this,
-                "顶部状态栏胶囊与展开大卡片（紧凑单行 / 详情仪表盘）默认同步换肤；定制玻璃矢量图标随主题颜色实时变色",
+                "顶部状态栏胶囊与展开大卡片默认同步换肤；点选下方图标卡即可在预览台与状态栏实时生效",
                 12f, ui.sub, false);
-        iconDesc.setPadding(0, dp(3), 0, dp(10));
+        iconDesc.setPadding(0, dp(3), 0, dp(12));
         iconDesc.setLineSpacing(0, 1.15f);
         expandedCard.addView(iconDesc);
 
-        LinearLayout iconRow = new LinearLayout(this);
-        iconRow.setOrientation(LinearLayout.HORIZONTAL);
+        // 内嵌曜石黑星河岛实机预览台（无论浅色或深色主题都真实还原黑色星河岛胶囊与大卡片）
+        expandedCard.addView(buildLivePreviewStage(), Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(12)));
+
+        // 可视化图标画廊：2 + 2 双列定制矢量徽章卡 + 1 通栏原生应用图标卡
         String curDashIcon = Ui.getDashboardIcon(this);
-        final TextView[] iconBtns = new TextView[Ui.DASH_ICON_KEYS.length];
-        for (int i = 0; i < Ui.DASH_ICON_KEYS.length; i++) {
-            final int idx = i;
-            final String iKey = Ui.DASH_ICON_KEYS[i];
-            boolean sel = iKey.equals(curDashIcon);
-            TextView btn = ui.text(this, Ui.DASH_ICON_NAMES[i], 13.5f, sel ? ui.accent : ui.sub, sel);
-            btn.setGravity(Gravity.CENTER);
-            btn.setPadding(0, dp(11), 0, dp(11));
-            applySelectPill(btn, sel);
-            iconBtns[i] = btn;
-            btn.setOnClickListener(v -> {
-                Ui.setDashboardIcon(this, iKey);
-                for (int k = 0; k < iconBtns.length; k++) {
-                    boolean on = (k == idx);
-                    iconBtns[k].setTextColor(on ? ui.accent : ui.sub);
-                    iconBtns[k].getPaint().setFakeBoldText(on);
-                    iconBtns[k].invalidate();
-                    applySelectPill(iconBtns[k], on);
-                }
-            });
-            iconRow.addView(btn, Ui.equalCol(this, i < Ui.DASH_ICON_KEYS.length - 1));
+        final LinearLayout[] iconCards = new LinearLayout[Ui.DASH_ICON_KEYS.length];
+        final TextView[] iconCardTitles = new TextView[Ui.DASH_ICON_KEYS.length];
+        final TextView[] iconCardSubs = new TextView[Ui.DASH_ICON_KEYS.length];
+
+        for (int rowIdx = 0; rowIdx < 2; rowIdx++) {
+            LinearLayout gridRow = new LinearLayout(this);
+            gridRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 2; col++) {
+                final int idx = rowIdx * 2 + col;
+                LinearLayout item = createVisualIconCard(
+                        idx,
+                        Ui.DASH_ICON_KEYS[idx].equals(curDashIcon),
+                        false,
+                        iconCards,
+                        iconCardTitles,
+                        iconCardSubs);
+                gridRow.addView(item, Ui.half(this, col == 0));
+            }
+            expandedCard.addView(gridRow, Ui.lp(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    0,
+                    dp(9)));
         }
-        expandedCard.addView(iconRow, Ui.lp(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(14)));
+
+        // 第 5 项（应用图标）通栏可视化卡片
+        LinearLayout appIconCard = createVisualIconCard(
+                4,
+                Ui.DASH_ICON_KEYS[4].equals(curDashIcon),
+                true,
+                iconCards,
+                iconCardTitles,
+                iconCardSubs);
+        expandedCard.addView(appIconCard, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                0,
+                dp(14)));
 
         expandedCard.addView(ui.dividerView(this));
         expandedCard.addView(switchRow(
                 "展开卡片文字居中",
                 "将展开卡片顶部的配置名称与副标题（网速或运行时长）居中对齐显示，两种卡片样式均即时生效",
                 Ui.isCenterCardText(this),
-                (b, checked) -> Ui.setCenterCardText(this, checked)));
+                (b, checked) -> {
+                    Ui.setCenterCardText(this, checked);
+                    refreshLivePreviewStage();
+                }));
         root.addView(expandedCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(12), 0));
+
+        // 初始化首次预览台画面
+        refreshLivePreviewStage();
 
         // 外观
         root.addView(ui.sectionTitle(this, "外观"));
@@ -406,6 +473,293 @@ public class SettingsActivity extends Activity {
         return scroll;
     }
 
+    /** 构建内嵌在设置页中的原生星河岛实机联动预览台（顶部收起态主副胶囊 + 展开大卡片）。 */
+    private View buildLivePreviewStage() {
+        LinearLayout stage = new LinearLayout(this);
+        stage.setOrientation(LinearLayout.VERTICAL);
+        int pH = dp(13);
+        stage.setPadding(pH, dp(12), pH, dp(14));
+        int islandAccent = Icons.dashboardAccentColor(ui.accentKey);
+        GradientDrawable stageBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{blendStageTop(islandAccent), 0xFF12131C});
+        stageBg.setCornerRadius(dp(ui.coui ? 14 : 20));
+        stageBg.setStroke(Math.max(1, dp(0.9f)), 0x26FFFFFF);
+        stage.setBackground(stageBg);
+
+        // 顶部说明角标行
+        LinearLayout tagRow = new LinearLayout(this);
+        tagRow.setOrientation(LinearLayout.HORIZONTAL);
+        tagRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView leftTag = ui.text(this, "星河岛实时预览", 11f, 0xFFA2A4B8, false);
+        tagRow.addView(leftTag, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        stageActiveTagView = ui.text(this, "", 11.5f, islandAccent, true);
+        tagRow.addView(stageActiveTagView);
+        stage.addView(tagRow, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(10)));
+
+        // 状态栏收起态主胶囊 + 右侧副胶囊小圆球
+        LinearLayout capRow = new LinearLayout(this);
+        capRow.setOrientation(LinearLayout.HORIZONTAL);
+        capRow.setGravity(Gravity.CENTER);
+
+        LinearLayout mainPill = new LinearLayout(this);
+        mainPill.setOrientation(LinearLayout.HORIZONTAL);
+        mainPill.setGravity(Gravity.CENTER_VERTICAL);
+        mainPill.setPadding(dp(5), dp(4.5f), dp(11), dp(4.5f));
+        mainPill.setBackground(ui.roundRing(0xFF07070A, dp(20), Math.max(1, dp(0.8f)), 0x24FFFFFF));
+
+        stageCapIconView = new ImageView(this);
+        stageCapIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int capIconPx = dp(21);
+        LinearLayout.LayoutParams cilp = new LinearLayout.LayoutParams(capIconPx, capIconPx);
+        cilp.rightMargin = dp(7);
+        mainPill.addView(stageCapIconView, cilp);
+
+        stageCapLeftRate = ui.text(this, "↑24.6KB", 11.5f, 0xFFF5F5FA, true);
+        mainPill.addView(stageCapLeftRate);
+
+        stageCapCameraHole = new View(this);
+        stageCapCameraHole.setBackground(ui.roundRing(0xFF171923, dp(6), Math.max(1, dp(0.7f)), 0x3360A5FA));
+        int holePx = dp(10);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(holePx, holePx);
+        hlp.leftMargin = dp(10);
+        hlp.rightMargin = dp(10);
+        mainPill.addView(stageCapCameraHole, hlp);
+
+        stageCapRightRate = ui.text(this, "↓3.8MB", 11.5f, 0xFFF5F5FA, true);
+        mainPill.addView(stageCapRightRate);
+        capRow.addView(mainPill);
+
+        LinearLayout subPill = new LinearLayout(this);
+        subPill.setGravity(Gravity.CENTER);
+        int subPillPx = dp(30);
+        subPill.setBackground(ui.roundRing(0xFF07070A, subPillPx / 2f, Math.max(1, dp(0.8f)), 0x24FFFFFF));
+        stageSubPillIconView = new ImageView(this);
+        stageSubPillIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int subIconPx = dp(20);
+        subPill.addView(stageSubPillIconView, new LinearLayout.LayoutParams(subIconPx, subIconPx));
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(subPillPx, subPillPx);
+        splp.leftMargin = dp(7);
+        capRow.addView(subPill, splp);
+
+        stage.addView(capRow, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(11)));
+
+        // 展开大卡片模拟框
+        LinearLayout expBox = new LinearLayout(this);
+        expBox.setOrientation(LinearLayout.VERTICAL);
+        int expPad = dp(13);
+        expBox.setPadding(expPad, dp(12), expPad, dp(12));
+        expBox.setBackground(ui.roundRing(0xFF0A0B10, dp(ui.coui ? 15 : 22), Math.max(1, dp(0.8f)), 0x1FFFFFFF));
+
+        LinearLayout expTop = new LinearLayout(this);
+        expTop.setOrientation(LinearLayout.HORIZONTAL);
+        expTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        stageExpIconView = new ImageView(this);
+        stageExpIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int expIconPx = dp(44);
+        expTop.addView(stageExpIconView, new LinearLayout.LayoutParams(expIconPx, expIconPx));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setPadding(dp(10), 0, dp(10), 0);
+        stageExpTitleView = ui.text(this, "香港节点", 15f, 0xFFFFFFFF, true);
+        stageExpTitleView.setSingleLine(true);
+        stageExpTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(stageExpTitleView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        stageExpSubtitleView = ui.text(this, "运行中 · 18 分钟", 12f, 0xFF9A9CA8, false);
+        stageExpSubtitleView.setSingleLine(true);
+        stageExpSubtitleView.setEllipsize(TextUtils.TruncateAt.END);
+        stageExpSubtitleView.setPadding(0, dp(2), 0, 0);
+        titleCol.addView(stageExpSubtitleView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        expTop.addView(titleCol, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        stageExpStopBtn = ui.text(this, "暂停", 12.5f, 0xFFF87171, true);
+        stageExpStopBtn.setGravity(Gravity.CENTER);
+        stageExpStopBtn.setPadding(dp(13), dp(6), dp(13), dp(6));
+        expTop.addView(stageExpStopBtn);
+        expBox.addView(expTop);
+
+        stageDashTilesBox = new LinearLayout(this);
+        stageDashTilesBox.setOrientation(LinearLayout.HORIZONTAL);
+        expBox.addView(stageDashTilesBox, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(10), 0));
+
+        stage.addView(expBox);
+        return stage;
+    }
+
+    private int blendStageTop(int rgb) {
+        int r = Math.round(0x16 * 0.80f + ((rgb >> 16) & 0xFF) * 0.20f);
+        int g = Math.round(0x18 * 0.80f + ((rgb >> 8) & 0xFF) * 0.20f);
+        int b = Math.round(0x26 * 0.80f + (rgb & 0xFF) * 0.20f);
+        return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    }
+
+    /** 根据当前所有星河岛选项实时刷新预览台画面。 */
+    private void refreshLivePreviewStage() {
+        if (stageCapIconView == null) return;
+        String iconKey = Ui.getDashboardIcon(this);
+        int idx = iconIndexOf(iconKey);
+        Bitmap bmp = previewIconBitmaps[idx];
+        int islandAccent = Icons.dashboardAccentColor(ui.accentKey);
+
+        stageCapIconView.setImageBitmap(bmp);
+        stageSubPillIconView.setImageBitmap(bmp);
+        stageExpIconView.setImageBitmap(bmp);
+        stageActiveTagView.setText("当前：" + Ui.DASH_ICON_NAMES[idx]);
+        stageActiveTagView.setTextColor(islandAccent);
+
+        // 1. 胶囊速率显示模式联动
+        String capMode = Ui.getCapsuleMode(this);
+        if ("down".equals(capMode)) {
+            stageCapLeftRate.setVisibility(View.GONE);
+            stageCapCameraHole.setVisibility(View.GONE);
+            stageCapRightRate.setVisibility(View.VISIBLE);
+            stageCapRightRate.setText("↓ 3.8MB");
+        } else if ("up".equals(capMode)) {
+            stageCapLeftRate.setVisibility(View.VISIBLE);
+            stageCapLeftRate.setText("↑ 24.6KB");
+            stageCapCameraHole.setVisibility(View.GONE);
+            stageCapRightRate.setVisibility(View.GONE);
+        } else {
+            stageCapLeftRate.setVisibility(View.VISIBLE);
+            stageCapLeftRate.setText("↑24.6KB");
+            stageCapCameraHole.setVisibility(View.VISIBLE);
+            stageCapRightRate.setVisibility(View.VISIBLE);
+            stageCapRightRate.setText("↓3.8MB");
+        }
+
+        // 2. 文字居中开关联动
+        boolean center = Ui.isCenterCardText(this);
+        stageExpTitleView.setGravity(center ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+        stageExpSubtitleView.setGravity(center ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+
+        // 3. 展开卡片样式（紧凑单行 vs 详情仪表盘）与显示内容联动
+        boolean isDash = "dashboard".equals(Ui.getCardStyle(this));
+        if (isDash) {
+            stageExpSubtitleView.setText("运行中 · 18 分钟");
+            stageExpStopBtn.setTextColor(0xFFF87171);
+            stageExpStopBtn.setBackground(ui.roundRing(0x33EF4444, dp(16), Math.max(1, dp(0.7f)), 0x44F87171));
+            stageDashTilesBox.setVisibility(View.VISIBLE);
+            stageDashTilesBox.removeAllViews();
+
+            if ("both".equals(Ui.getDashboardMetrics(this))) {
+                stageDashTilesBox.addView(buildStageTile("↑ 上传", "24.6KB/s", 14.5f), Ui.equalCol(this, true));
+                stageDashTilesBox.addView(buildStageTile("↓ 下载", "3.8MB/s", 14.5f), Ui.equalCol(this, false));
+            } else {
+                stageDashTilesBox.addView(buildStageTile("↑ 上传", "25KB", 12.5f), Ui.equalCol(this, true));
+                stageDashTilesBox.addView(buildStageTile("↓ 下载", "3.8MB", 12.5f), Ui.equalCol(this, true));
+                stageDashTilesBox.addView(buildStageTile("CPU", "1.2%", 12.5f), Ui.equalCol(this, true));
+                stageDashTilesBox.addView(buildStageTile("内存", "68MB", 12.5f), Ui.equalCol(this, false));
+            }
+        } else {
+            stageExpSubtitleView.setText("24.6KB ↑   3.8MB ↓");
+            stageExpStopBtn.setTextColor(islandAccent);
+            stageExpStopBtn.setBackground(ui.roundRing(
+                    (0x2A000000 | (islandAccent & 0x00FFFFFF)),
+                    dp(16),
+                    Math.max(1, dp(0.7f)),
+                    (0x55000000 | (islandAccent & 0x00FFFFFF))));
+            stageDashTilesBox.setVisibility(View.GONE);
+        }
+    }
+
+    private View buildStageTile(String labelStr, String valStr, float valSp) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(9), dp(7.5f), dp(9), dp(7.5f));
+        tile.setBackground(ui.roundRing(0x14FFFFFF, dp(12), 0, 0));
+
+        TextView k = ui.text(this, labelStr, 10.5f, 0xFF9CA3AF, false);
+        k.setSingleLine(true);
+        tile.addView(k);
+
+        TextView v = ui.text(this, valStr, valSp, 0xFFFFFFFF, true);
+        v.setSingleLine(true);
+        v.setPadding(0, dp(2), 0, 0);
+        tile.addView(v);
+        return tile;
+    }
+
+    /** 创建带真实高清矢量徽章图标、名称与简介的可视化选择卡片。 */
+    private LinearLayout createVisualIconCard(final int idx,
+                                              boolean selected,
+                                              boolean fullWidth,
+                                              final LinearLayout[] allCards,
+                                              final TextView[] allTitles,
+                                              final TextView[] allSubs) {
+        final String key = Ui.DASH_ICON_KEYS[idx];
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        int hPad = dp(fullWidth ? 13 : 10.5f);
+        int vPad = dp(10.5f);
+        card.setPadding(hPad, vPad, hPad, vPad);
+        applyIconCardStyle(card, selected);
+
+        ImageView iconIv = new ImageView(this);
+        iconIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iconIv.setImageBitmap(previewIconBitmaps[idx]);
+        int iconPx = dp(40);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(iconPx, iconPx);
+        ilp.rightMargin = dp(10);
+        card.addView(iconIv, ilp);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView nameTv = ui.text(this, Ui.DASH_ICON_NAMES[idx], 14f, selected ? ui.accent : ui.text, true);
+        nameTv.setSingleLine(true);
+        nameTv.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(nameTv);
+
+        TextView descTv = ui.text(this, Ui.DASH_ICON_DESCS[idx], 11f, ui.sub, false);
+        descTv.setSingleLine(true);
+        descTv.setEllipsize(TextUtils.TruncateAt.END);
+        descTv.setPadding(0, dp(2), 0, 0);
+        textCol.addView(descTv);
+
+        card.addView(textCol, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        allCards[idx] = card;
+        allTitles[idx] = nameTv;
+        allSubs[idx] = descTv;
+
+        card.setOnClickListener(v -> {
+            Ui.setDashboardIcon(this, key);
+            for (int k = 0; k < allCards.length; k++) {
+                if (allCards[k] == null) continue;
+                boolean on = (k == idx);
+                applyIconCardStyle(allCards[k], on);
+                allTitles[k].setTextColor(on ? ui.accent : ui.text);
+            }
+            refreshLivePreviewStage();
+        });
+        return card;
+    }
+
+    private void applyIconCardStyle(LinearLayout card, boolean selected) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(ui.coui ? 13 : 18));
+        g.setColor(selected ? ui.accentSoft : ui.chip);
+        if (selected) {
+            g.setStroke(dp(1.6f), ui.accent);
+        } else {
+            g.setStroke(Math.max(1, dp(0.7f)), ui.dark ? 0x16FFFFFF : 0x0C000000);
+        }
+        card.setBackground(g);
+    }
+
     private void applySelectPill(TextView tv, boolean selected) {
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(ui.radius);
@@ -444,11 +798,12 @@ public class SettingsActivity extends Activity {
     private static final String HELP_SUMMARY =
             "1. 在 LSPosed 中启用本模块，作用域勾选「系统界面」与「FlClash」。\n"
                     + "2. 安装或更新模块后，点首页左上角重启图标一键重启系统界面与 FlClash。\n"
-                    + "3. 可在本页顶部随时切换展开卡片样式、仪表盘显示内容、胶囊与卡片图标（星轨脉冲 / 极光双流 / 应用图标，状态栏胶囊与展开大卡片默认同步换肤）、胶囊速率模式与文字居中，即时生效。\n"
+                    + "3. 可在本页实时预览台点选 5 款胶囊与卡片图标（星轨脉冲 / 极光双流 / 星芒灵猫 / 跃迁星漩 / 应用图标），状态栏胶囊与展开大卡片默认同步换肤，随主题色实时联动。\n"
                     + "4. 息屏锁屏期间自动暂停后台跨进程刷新与采样，亮屏瞬间即时恢复；全模块除云更新外无任何后台联网请求。";
 
     private static final String CHANGELOG =
-            "v38：新增杀后台防「幽灵胶囊」自动回收机制（Service.onDestroy 兜底 + 亮屏动态 setStaleAt 超时保护）；关闭代理新增星河岛原生 Outro「已暂停」丝滑退场提示；新增常驻 SystemUI 配置中转实现 FlClash 冷启动零丢包样式同步；优化 onForeground 入口零分配短路省电，并将 4 套主题色同步覆盖至「紧凑单行」卡片。\n"
+            "v39：新增「星芒灵猫」与「跃迁星漩」两款磨砂极光玻璃矢量图标（共 5 款可选）；将设置页单调的文字按钮升级为内嵌「星河岛实时联动预览台 + 可视化图标画廊卡片」，切换卡片样式、速率模式、图标、居中或主题色均可实时预览。\n"
+                    + "v38：新增杀后台防「幽灵胶囊」自动回收机制（Service.onDestroy 兜底 + 亮屏动态 setStaleAt 超时保护）；关闭代理新增星河岛原生 Outro「已暂停」丝滑退场提示；新增常驻 SystemUI 配置中转实现 FlClash 冷启动零丢包样式同步；优化 onForeground 入口零分配短路省电，并将 4 套主题色同步覆盖至「紧凑单行」卡片。\n"
                     + "v37：彻底移除匿名使用统计功能及相关联网代码（全模块仅保留云更新一项联网功能）；状态栏胶囊（及副胶囊小圆球）与展开大卡片改为默认同步换肤所选图标，并移除两项冗余图标开关。\n"
                     + "v36：新增息屏零唤醒休眠省电机制（锁屏期间自动暂停跨进程投送与采样，亮屏瞬时恢复）；优化详情仪表盘空闲 IPC 去重与单线程 Paint 复用。\n"
                     + "v35：修复云更新下载进度弹窗闪退问题，并升级后台守护式 Root 静默自更新（覆盖安装后自动重新打开新版界面提示重启生效）。\n"

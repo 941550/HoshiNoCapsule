@@ -18,7 +18,7 @@ import android.os.Build;
 /**
  * 矢量图标绘制库：
  * - 顶栏极简细线条图标（gear / restart / back）
- * - 星河岛详情仪表盘高清玻璃质感徽章图标（星轨脉冲 star / 极光双流 flow / 原生应用图标 app）
+ * - 星河岛胶囊与展开大卡片高清磨砂极光玻璃徽章（星轨脉冲 star / 极光双流 flow / 星芒灵猫 neko / 跃迁星漩 vortex / 应用图标 app）
  */
 final class Icons {
     private Icons() {}
@@ -35,7 +35,7 @@ final class Icons {
         return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
     }
 
-    /** 返回与当前主题色匹配的星河岛仪表盘强调色。 */
+    /** 返回与当前主题色匹配的星河岛卡片强调色。 */
     static int dashboardAccentColor(String accentKey) {
         if ("violet".equals(accentKey)) return 0xFFA78BFA;
         if ("cyan".equals(accentKey)) return 0xFF2DD4BF;
@@ -43,16 +43,40 @@ final class Icons {
         return 0xFF60A5FA;
     }
 
-    /**
-     * 将宿主应用（FlClash）的原生桌面图标渲染为与玻璃徽章同尺寸（r=69.5/80）的抗锯齿圆形位图。
-     * 注意：星河岛 SDK 的 DetailsCard.setImage 禁止传入 IslandImage.appIcon()（会抛 IllegalArgumentException），
-     * 必须通过 IslandImage.picture(Bitmap) 或不调用 setImage 投送。
-     */
+    /** 将当前宿主应用（FlClash）的原生桌面图标渲染为抗锯齿圆形位图。 */
     static Bitmap appIconBadge(Context ctx) {
         if (ctx == null) return null;
         try {
             Drawable d = ctx.getPackageManager().getApplicationIcon(ctx.getApplicationInfo());
-            if (d == null) return null;
+            return renderDrawableCircle(d);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 供模块设置页跨包预览目标应用（优先 FlClash，未安装时回退自身图标）的圆形桌面图标。 */
+    static Bitmap appIconBadgeForPreview(Context ctx, String targetPkg, String fallbackAccent) {
+        if (ctx == null) return dashboardBadge("star", fallbackAccent);
+        Drawable d = null;
+        try {
+            if (targetPkg != null && !targetPkg.isEmpty()) {
+                d = ctx.getPackageManager().getApplicationIcon(targetPkg);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (d == null) {
+            try {
+                d = ctx.getPackageManager().getApplicationIcon(ctx.getApplicationInfo());
+            } catch (Throwable ignored) {
+            }
+        }
+        Bitmap bmp = renderDrawableCircle(d);
+        return bmp != null ? bmp : dashboardBadge("star", fallbackAccent);
+    }
+
+    private static Bitmap renderDrawableCircle(Drawable d) {
+        if (d == null) return null;
+        try {
             final int size = 160;
             if (Build.VERSION.SDK_INT >= 26 && d instanceof AdaptiveIconDrawable) {
                 Bitmap raw = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
@@ -82,8 +106,8 @@ final class Icons {
     }
 
     /**
-     * 绘制 160x160 高清抗锯齿详情仪表盘左侧徽章（四角 alpha=0，绕过星流圆形白底填充）。
-     * @param iconStyle "star"（星轨脉冲，默认）或 "flow"（极光双流）
+     * 绘制 160x160 高清抗锯齿磨砂极光玻璃徽章（四角 alpha=0，绕过星流圆形白底填充，同时在浅色设置页卡片上也保持深邃通透感）。
+     * @param iconStyle "star"（星轨脉冲）/ "flow"（极光双流）/ "neko"（星芒灵猫）/ "vortex"（跃迁星漩）
      * @param accentKey "blue" / "violet" / "cyan" / "pink"
      */
     static Bitmap dashboardBadge(String iconStyle, String accentKey) {
@@ -117,39 +141,49 @@ final class Icons {
         final float cy = 80f;
         final float rOrb = 69.5f;
 
-        // 1. 暗色磨砂极光玻璃球底
+        // 0. 暗色曜石玻璃底衬（在黑色星河岛上自然融合，在浅色模式设置页卡片上也能清晰衬托高亮图腾）
+        Paint darkGlass = new Paint(Paint.ANTI_ALIAS_FLAG);
+        darkGlass.setStyle(Paint.Style.FILL);
+        darkGlass.setColor(0xB80D0F18);
+        cv.drawCircle(cx, cy, rOrb, darkGlass);
+
+        // 1. 对角极光渐变玻璃球层
         Paint baseFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         baseFill.setStyle(Paint.Style.FILL);
         baseFill.setShader(new LinearGradient(
                 14f, 14f, 146f, 146f,
-                withAlpha(c1, 0x44),
-                withAlpha(c2, 0x20),
+                withAlpha(c1, 0x56),
+                withAlpha(c2, 0x28),
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb, baseFill);
 
-        // 2. 内部柔和环境径向辉光
+        // 2. 左上柔和环境径向辉光
         Paint innerGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
         innerGlow.setStyle(Paint.Style.FILL);
         innerGlow.setShader(new RadialGradient(
-                66f, 62f, 68f,
-                new int[]{withAlpha(c1, 0x38), withAlpha(c2, 0x12), 0x00000000},
+                60f, 56f, 72f,
+                new int[]{withAlpha(c1, 0x52), withAlpha(c2, 0x1A), 0x00000000},
                 new float[]{0f, 0.62f, 1f},
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb, innerGlow);
 
-        // 3. 高光渐变玻璃描边环
+        // 3. 高光三段渐变玻璃描边环
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(3.6f);
         rim.setShader(new LinearGradient(
                 14f, 14f, 146f, 146f,
-                withAlpha(c1, 0xC4),
-                withAlpha(c2, 0x44),
+                new int[]{withAlpha(c1, 0xE0), withAlpha(core, 0x62), withAlpha(c2, 0x56)},
+                new float[]{0f, 0.55f, 1f},
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb - 1.8f, rim);
 
         if ("flow".equals(iconStyle)) {
             drawDualFlowEmblem(cv, cx, cy, c1, c2, core);
+        } else if ("neko".equals(iconStyle)) {
+            drawNekoEmblem(cv, cx, cy, c1, c2, core);
+        } else if ("vortex".equals(iconStyle)) {
+            drawVortexEmblem(cv, cx, cy, c1, c2, core);
         } else {
             drawStarOrbitEmblem(cv, cx, cy, c1, c2, core);
         }
@@ -287,6 +321,94 @@ final class Icons {
                 mixColor(c2, core, 0.25f),
                 Shader.TileMode.CLAMP));
         cv.drawPath(downPath, dnStroke);
+    }
+
+    /** 「星芒灵猫」（方案二）：致敬 Clash 经典几何猫耳剪影 + 微笑弧形双眼 + 额心主题色四芒微星。 */
+    private static void drawNekoEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setStyle(Paint.Style.FILL);
+        glow.setShader(new RadialGradient(
+                cx, cy + 2f, 46f,
+                new int[]{withAlpha(c1, 0x6B), 0x00000000},
+                new float[]{0.12f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy + 2f, 46f, glow);
+
+        Path cat = new Path();
+        cat.moveTo(64f, 58f);
+        cat.lineTo(47f, 39f);
+        cat.quadTo(44f, 37f, 43f, 42f);
+        cat.quadTo(40f, 68f, 43f, 86f);
+        cat.quadTo(47f, 115f, 80f, 116f);
+        cat.quadTo(113f, 115f, 117f, 86f);
+        cat.quadTo(120f, 68f, 117f, 42f);
+        cat.quadTo(116f, 37f, 113f, 39f);
+        cat.lineTo(96f, 58f);
+        cat.quadTo(80f, 53f, 64f, 58f);
+        cat.close();
+
+        Paint catFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        catFill.setStyle(Paint.Style.FILL);
+        catFill.setShader(new LinearGradient(
+                80f, 38f, 80f, 118f,
+                core,
+                mixColor(core, c1, 0.28f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(cat, catFill);
+
+        Paint eyePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        eyePaint.setStyle(Paint.Style.STROKE);
+        eyePaint.setStrokeWidth(5.0f);
+        eyePaint.setStrokeCap(Paint.Cap.ROUND);
+        eyePaint.setColor(0xFF151828);
+        cv.drawArc(new RectF(64f - 7.5f, 86f - 7.5f, 64f + 7.5f, 86f + 7.5f), 207f, 126f, false, eyePaint);
+        cv.drawArc(new RectF(96f - 7.5f, 86f - 7.5f, 96f + 7.5f, 86f + 7.5f), 207f, 126f, false, eyePaint);
+
+        Path mark = buildFourPointStar(80f, 70f, 8.5f, 2.2f);
+        Paint markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        markPaint.setStyle(Paint.Style.FILL);
+        markPaint.setColor(mixColor(c1, c2, 0.35f));
+        cv.drawPath(mark, markPaint);
+    }
+
+    /** 「跃迁星漩」（方案四）：三叶对称流体涡轮旋臂环绕中心悬浮高亮星珠。 */
+    private static void drawVortexEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
+        Path blade = new Path();
+        blade.moveTo(6f, -13f);
+        blade.quadTo(32f, -14f, 43f, -34f);
+        blade.quadTo(46f, -10f, 23f, 6f);
+        blade.quadTo(13f, 12f, 6f, -13f);
+        blade.close();
+
+        Paint bladePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bladePaint.setStyle(Paint.Style.FILL);
+        bladePaint.setShader(new LinearGradient(
+                0f, -10f, 38f, -36f,
+                new int[]{core, mixColor(c1, core, 0.35f), withAlpha(c2, 0xD9)},
+                new float[]{0f, 0.65f, 1f},
+                Shader.TileMode.CLAMP));
+
+        for (int i = 0; i < 3; i++) {
+            cv.save();
+            cv.translate(cx, cy);
+            cv.rotate(i * 120f - 15f);
+            cv.drawPath(blade, bladePaint);
+            cv.restore();
+        }
+
+        Paint cGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        cGlow.setStyle(Paint.Style.FILL);
+        cGlow.setShader(new RadialGradient(
+                cx, cy, 20f,
+                new int[]{withAlpha(c1, 0xA6), 0x00000000},
+                new float[]{0.10f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy, 20f, cGlow);
+
+        Paint pearl = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pearl.setStyle(Paint.Style.FILL);
+        pearl.setColor(core);
+        cv.drawCircle(cx, cy, 9.2f, pearl);
     }
 
     private static Paint strokePaint(int color, float scale) {

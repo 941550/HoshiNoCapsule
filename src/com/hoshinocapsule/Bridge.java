@@ -262,7 +262,8 @@ final class Bridge {
     }
 
     private static String normalizeDashIcon(String raw) {
-        if ("flow".equals(raw) || "app".equals(raw) || "star".equals(raw)) {
+        if ("flow".equals(raw) || "neko".equals(raw) || "vortex".equals(raw)
+                || "app".equals(raw) || "star".equals(raw)) {
             return raw;
         }
         return "star";

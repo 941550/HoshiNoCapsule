@@ -1,6 +1,6 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v38-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v39-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20(纯净无统计)-2E9E5B?style=flat-square)](#隐私与联网说明)
@@ -13,7 +13,7 @@
 - **双展开大卡片排版 & 全样式主题色联动**：
   - **紧凑单行（`GenericCard`）**：清爽展示当前配置名、实时上下行速率与主题色高亮暂停按钮。
   - **详情仪表盘（`DetailsCard`）**：实时展示代理运行时长，支持「全部显示（上传 · 下载 · CPU · 内存）」与「上传 + 下载」双栏大字模式二选一，配备单键醒目暂停按钮。
-- **极光玻璃矢量徽章 & 胶囊卡片同步换肤**：内置纯代码自绘的磨砂玻璃质感 **「星轨脉冲」**、**「极光双流」** 高清矢量徽章以及 **「应用图标」** 三种图标；顶部状态栏收起态胶囊（含副胶囊小圆球）与展开大卡片默认同步换肤，并与 **星河蓝 / 星云紫 / 极光青 / 樱花粉** 4 套主题色实时联动。
+- **极光玻璃矢量徽章 & 胶囊卡片同步换肤**：内置纯代码自绘的磨砂极光玻璃 **「星轨脉冲」**、**「极光双流」**、**「星芒灵猫」**、**「跃迁星漩」** 4 款高清矢量徽章以及 **「应用图标」**（共 5 款），并在设置页内嵌实时星河岛联动预览台与可视化画廊卡片；顶部状态栏收起态胶囊（含副胶囊小圆球）与展开大卡片默认同步换肤，并与 **星河蓝 / 星云紫 / 极光青 / 樱花粉** 4 套主题色实时联动。
 - **杀后台防幽灵胶囊 & 丝滑 `Outro` 退场动效**：`Service.onDestroy` 生命周期兜底配合亮屏动态 `setStaleAt` 超时保护，强杀 FlClash 后自动回收残留胶囊；关闭代理时调用星河岛原生 `Outro` 丝滑呈现「已暂停」收尾动画。
 - **常驻 `SystemUI` 冷启动零丢包配置同步**：在未启动 FlClash 时修改模块设置，常驻 `SystemUI` 会自动持久化中转最新外观配置，下次 FlClash 冷启动首帧即刻对齐最新样式。
 - **息屏零唤醒 & 入口级零分配短路省电**：监听系统亮灭屏广播，息屏前自动解除超时并进入零唤醒深度休眠，亮屏瞬时恢复；亮屏网速静止时在 `onForeground` 入口直接短路跳过线程池派发，待机近乎零 CPU 开销。
@@ -29,7 +29,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-38.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-39.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -62,11 +62,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-38.apk
+# 编译产物：HoshiNoCapsule-39.apk
 ```
 
 ## 近期更新日志
 
+- **v39**：新增「星芒灵猫」与「跃迁星漩」两款极光玻璃矢量图标（共 5 款可选）；设置页全新内嵌「星河岛实时联动预览台 + 可视化图标画廊卡片」，所见即所得。
 - **v38**：新增杀后台防「幽灵胶囊」自动回收机制（`Service.onDestroy` 兜底 + 亮屏动态 `setStaleAt` 超时保护）；关闭代理新增星河岛原生 `Outro`「已暂停」丝滑退场提示；新增常驻 `SystemUI` 配置中转实现 FlClash 冷启动零丢包样式同步；优化 `onForeground` 入口零分配短路省电，并将 4 套主题色同步覆盖至「紧凑单行」卡片。
 - **v37**：彻底移除匿名使用统计模块及相关联网代码（全模块仅保留云更新一项联网功能）；顶部状态栏收起态胶囊（含副胶囊小圆球）与展开大卡片改为默认同步换肤所选三款图标，并精简移除设置页冗余图标开关。
 - **v36**：新增息屏零唤醒休眠省电机制（锁屏期间自动暂停跨进程投送与采样，亮屏瞬时恢复）；优化展开卡片全字段空闲 IPC 去重与单线程 `Paint` 复用。

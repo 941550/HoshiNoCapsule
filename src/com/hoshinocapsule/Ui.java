@@ -51,8 +51,15 @@ final class Ui {
             "↑ 上传 · ↓ 下载"
     };
 
-    static final String[] DASH_ICON_KEYS = {"star", "flow", "app"};
-    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "极光双流", "应用图标"};
+    static final String[] DASH_ICON_KEYS = {"star", "flow", "neko", "vortex", "app"};
+    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "极光双流", "星芒灵猫", "跃迁星漩", "应用图标"};
+    static final String[] DASH_ICON_DESCS = {
+            "星环与四芒星",
+            "上下行双流箭",
+            "猫耳剪影微星",
+            "三叶跃迁旋臂",
+            "使用 FlClash 原生应用图标"
+    };
 
     private static final int[] BG1_LIGHT = {0xFFF4E9FC, 0xFFF2EAFF, 0xFFE8F5FE, 0xFFFFEAF3};
     private static final int[] BG2_LIGHT = {0xFFFDE9F1, 0xFFEAE5FF, 0xFFEAFBF6, 0xFFFCE7F6};
@@ -222,8 +229,8 @@ final class Ui {
     }
 
     static String normalizeDashIcon(String s) {
-        if ("flow".equals(s) || "app".equals(s) || "star".equals(s)) {
-            return s;
+        for (String k : DASH_ICON_KEYS) {
+            if (k.equals(s)) return s;
         }
         return "star";
     }
