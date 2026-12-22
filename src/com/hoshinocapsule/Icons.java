@@ -17,7 +17,7 @@ import android.os.Build;
 
 /**
  * 矢量图标绘制库：
- * - 顶栏极简细线条图标（gear / restart / back）
+ * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb / downloadArrow）
  * - 星河岛胶囊与展开大卡片高清磨砂极光玻璃徽章（星轨脉冲 star / 极光双流 flow / 星芒灵猫 neko / 跃迁星漩 vortex / 应用图标 app）
  */
 final class Icons {
@@ -141,13 +141,11 @@ final class Icons {
         final float cy = 80f;
         final float rOrb = 69.5f;
 
-        // 0. 暗色曜石玻璃底衬（在黑色星河岛上自然融合，在浅色模式设置页卡片上也能清晰衬托高亮图腾）
         Paint darkGlass = new Paint(Paint.ANTI_ALIAS_FLAG);
         darkGlass.setStyle(Paint.Style.FILL);
         darkGlass.setColor(0xB80D0F18);
         cv.drawCircle(cx, cy, rOrb, darkGlass);
 
-        // 1. 对角极光渐变玻璃球层
         Paint baseFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         baseFill.setStyle(Paint.Style.FILL);
         baseFill.setShader(new LinearGradient(
@@ -157,7 +155,6 @@ final class Icons {
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb, baseFill);
 
-        // 2. 左上柔和环境径向辉光
         Paint innerGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
         innerGlow.setStyle(Paint.Style.FILL);
         innerGlow.setShader(new RadialGradient(
@@ -167,7 +164,6 @@ final class Icons {
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb, innerGlow);
 
-        // 3. 高光三段渐变玻璃描边环
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(3.6f);
@@ -190,7 +186,6 @@ final class Icons {
         return bmp;
     }
 
-    /** 「星轨脉冲」：倾斜星环轨道 + 轨道卫星光点 + 中心四芒圆弧星核。 */
     private static void drawStarOrbitEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
         cv.save();
         cv.rotate(-26f, cx, cy);
@@ -270,7 +265,6 @@ final class Icons {
         return p;
     }
 
-    /** 「极光双流」：圆润上下行双流箭头徽章。 */
     private static void drawDualFlowEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
         float lx = cx - 15.2f;
         float rx = cx + 15.2f;
@@ -323,7 +317,6 @@ final class Icons {
         cv.drawPath(downPath, dnStroke);
     }
 
-    /** 「星芒灵猫」（方案二）：致敬 Clash 经典几何猫耳剪影 + 微笑弧形双眼 + 额心主题色四芒微星。 */
     private static void drawNekoEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setStyle(Paint.Style.FILL);
@@ -371,7 +364,6 @@ final class Icons {
         cv.drawPath(mark, markPaint);
     }
 
-    /** 「跃迁星漩」（方案四）：三叶对称流体涡轮旋臂环绕中心悬浮高亮星珠。 */
     private static void drawVortexEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
         Path blade = new Path();
         blade.moveTo(6f, -13f);
@@ -415,7 +407,7 @@ final class Icons {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(color);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(1.85f * scale);
+        p.setStrokeWidth(1.9f * scale);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
         return p;
@@ -508,6 +500,84 @@ final class Icons {
         path.lineTo(16.2f * s, 14.8f * s);
         cv.drawPath(path, p);
 
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
+
+    /** 折叠抽屉右侧单向下折线箭头（⌄，配合旋转动画切换收起/展开）。 */
+    static BitmapDrawable chevronDown(Context c, int color, int px) {
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        float s = px / 24f;
+        Paint p = strokePaint(color, s);
+        p.setStrokeWidth(2.05f * s);
+
+        Path path = new Path();
+        path.moveTo(6.2f * s, 9.2f * s);
+        path.lineTo(12.0f * s, 15.0f * s);
+        path.lineTo(17.8f * s, 9.2f * s);
+        cv.drawPath(path, p);
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
+
+    /** Bento 快捷磁贴：打开 FlClash（闪电线条图标）。 */
+    static BitmapDrawable flash(Context c, int color, int px) {
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        float s = px / 24f;
+        Paint p = strokePaint(color, s);
+
+        Path path = new Path();
+        path.moveTo(13.0f * s, 2.5f * s);
+        path.lineTo(4.0f * s, 13.8f * s);
+        path.lineTo(12.0f * s, 13.8f * s);
+        path.lineTo(11.0f * s, 21.5f * s);
+        path.lineTo(20.0f * s, 10.2f * s);
+        path.lineTo(12.0f * s, 10.2f * s);
+        path.close();
+        cv.drawPath(path, p);
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
+
+    /** Bento 快捷磁贴：打开星流（圆环星核十字图标）。 */
+    static BitmapDrawable compassOrb(Context c, int color, int px) {
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        float s = px / 24f;
+        Paint p = strokePaint(color, s);
+
+        cv.drawCircle(12.0f * s, 12.0f * s, 8.6f * s, p);
+        Path cross = new Path();
+        cross.moveTo(12.0f * s, 8.0f * s);
+        cross.lineTo(12.0f * s, 16.0f * s);
+        cross.moveTo(8.0f * s, 12.0f * s);
+        cross.lineTo(16.0f * s, 12.0f * s);
+        cv.drawPath(cross, p);
+        return new BitmapDrawable(c.getResources(), bmp);
+    }
+
+    /** Bento 快捷磁贴：检查更新（云更新下箭头与底座图标）。 */
+    static BitmapDrawable downloadArrow(Context c, int color, int px) {
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        float s = px / 24f;
+        Paint p = strokePaint(color, s);
+
+        Path tray = new Path();
+        tray.moveTo(3.5f * s, 15.0f * s);
+        tray.lineTo(3.5f * s, 18.5f * s);
+        tray.quadTo(3.5f * s, 20.5f * s, 5.5f * s, 20.5f * s);
+        tray.lineTo(18.5f * s, 20.5f * s);
+        tray.quadTo(20.5f * s, 20.5f * s, 20.5f * s, 18.5f * s);
+        tray.lineTo(20.5f * s, 15.0f * s);
+        cv.drawPath(tray, p);
+
+        Path arrow = new Path();
+        arrow.moveTo(12.0f * s, 3.5f * s);
+        arrow.lineTo(12.0f * s, 15.0f * s);
+        arrow.moveTo(7.4f * s, 10.4f * s);
+        arrow.lineTo(12.0f * s, 15.0f * s);
+        arrow.lineTo(16.6f * s, 10.4f * s);
+        cv.drawPath(arrow, p);
         return new BitmapDrawable(c.getResources(), bmp);
     }
 }

@@ -1,5 +1,6 @@
 package com.hoshinocapsule;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -9,19 +10,29 @@ import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Insets;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
@@ -33,7 +44,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** 界面配色、触感微震、悬浮圆角下拉菜单、实时厚胶囊下载进度弹窗与复用组件库。 */
+/**
+ * 极光棱镜（Aurora Prism）原生液态玻璃界面引擎、触感微震、液态开关、悬浮弹出菜单与组件库（v44）：
+ * - 动态三色呼吸极光底幕（LiquidAmbientView，仅窗口可见时绘制，后台/息屏 0% 开销）
+ * - 138° 三段棱镜渐变填充 + 左上极光径向折射辉光 + 菲涅尔高光渐变描边（PrismGlassDrawable）
+ * - 原地无缝切换外观（状态栏深浅图标即时翻转 + 首帧绘制前精确锁定原滚动位置，零跳顶零闪屏）
+ * - Android 12+ 弹窗硬件级窗口高斯背景模糊渐进增强
+ */
 final class Ui {
     static final String[] ACCENT_KEYS = {"blue", "violet", "cyan", "pink"};
     static final String[] ACCENT_NAMES = {"星河蓝（默认）", "星云紫", "极光青", "樱花粉"};
@@ -60,13 +77,14 @@ final class Ui {
     };
 
     static final String[] DASH_ICON_KEYS = {"star", "flow", "neko", "vortex", "app"};
+    static final String[] DASH_ICON_SHORTS = {"星轨", "双流", "灵猫", "星漩", "原生"};
     static final String[] DASH_ICON_NAMES = {"星轨脉冲", "极光双流", "星芒灵猫", "跃迁星漩", "应用图标"};
     static final String[] DASH_ICON_DESCS = {
-            "星环与四芒星",
-            "上下行双流箭",
-            "猫耳剪影微星",
-            "三叶跃迁旋臂",
-            "使用 FlClash 原生应用图标"
+            "星环与发光四芒星",
+            "上下行极光双流箭",
+            "猫耳剪影微星徽章",
+            "三叶跃迁流光旋臂",
+            "FlClash 原生图标"
     };
 
     /** 展开卡片文字水平位置（万分比基点：0 = 0.00%，5000 = 50.00% 整卡正中，10000 = 100.00%）。 */
@@ -74,10 +92,19 @@ final class Ui {
     static final int MAX_CARD_TEXT_POS_BP = 10000;
     static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
 
-    private static final int[] BG1_LIGHT = {0xFFF4E9FC, 0xFFF2EAFF, 0xFFE8F5FE, 0xFFFFEAF3};
-    private static final int[] BG2_LIGHT = {0xFFFDE9F1, 0xFFEAE5FF, 0xFFEAFBF6, 0xFFFCE7F6};
-    private static final int[] BG1_DARK = {0xFF15131C, 0xFF171322, 0xFF111921, 0xFF1E131A};
-    private static final int[] BG2_DARK = {0xFF1E1726, 0xFF211830, 0xFF14212A, 0xFF271621};
+    // 极光棱镜（Preset 3）底层三团呼吸光球色盘（浅色 / 深色 × 4 主题色）
+    private static final int[][] ORBS_LIGHT = {
+            {0x8E688EFF, 0x72B68CFF, 0x6E5CDEFA}, // 星河蓝
+            {0x8AA26CFF, 0x6EF47ED2, 0x6E729AFF}, // 星云紫
+            {0x8A38C6F8, 0x7234E1BA, 0x6A7AA2FF}, // 极光青
+            {0x8AFA78B2, 0x70C484FC, 0x6AFFAC8A}  // 樱花粉
+    };
+    private static final int[][] ORBS_DARK = {
+            {0x6A4468F5, 0x56804AEB, 0x4C24A8E1}, // 星河蓝
+            {0x6A8448F6, 0x52C444B0, 0x4C4C68EB}, // 星云紫
+            {0x6A109EDA, 0x5618BA9C, 0x47406EEB}, // 极光青
+            {0x6ADE3884, 0x52984AE8, 0x47EB6C70}  // 樱花粉
+    };
 
     interface OptionCallback {
         void onSelect(int index);
@@ -85,8 +112,11 @@ final class Ui {
 
     final boolean dark;
     final boolean coui;
-    final int bg1, bg2, card, chip, text, sub, accent, accentFill, accentSoft, accentBorder, divider, tile;
+    final int bgBase;
+    final int card, chip, text, sub, accent, accentFill, accentSoft, accentBorder, divider;
+    final int[] orbColors;
     final float radius;
+    final float innerRadius;
     final String mode;
     final String style;
     final String accentKey;
@@ -100,39 +130,46 @@ final class Ui {
         style = p.getString("style", "miux");
         coui = "coui".equals(style);
         accentKey = p.getString("accent", "blue");
-        radius = dp(c, coui ? 14 : 24);
+        radius = dp(c, coui ? 16 : 26);
+        innerRadius = dp(c, coui ? 12 : 18);
 
         int accentIdx = accentIndex(accentKey);
         accentFill = ACCENT_LIGHT[accentIdx];
         if (dark) {
-            bg1 = BG1_DARK[accentIdx];
-            bg2 = BG2_DARK[accentIdx];
-            card = coui ? 0xFF201F29 : 0xFF24222E;
-            chip = 0xFF2F2D3C;
-            text = 0xFFF2F2F6;
-            sub = 0xFFA6A6B0;
+            bgBase = 0xFF0C0E16;
+            orbColors = ORBS_DARK[accentIdx];
+            card = 0xD81B1E2E;
+            chip = 0x1AFFFFFF;
+            text = 0xFFF4F5FA;
+            sub = 0x99E2E6F8;
             accent = ACCENT_DARK[accentIdx];
-            accentSoft = withAlpha(ACCENT_DARK[accentIdx], 0x28);
-            accentBorder = withAlpha(ACCENT_DARK[accentIdx], 0x55);
-            divider = 0x1FFFFFFF;
-            tile = 0xFF2B4C99;
+            accentSoft = withAlpha(ACCENT_DARK[accentIdx], 0x2C);
+            accentBorder = withAlpha(ACCENT_DARK[accentIdx], 0x5C);
+            divider = 0x1AFFFFFF;
         } else {
-            bg1 = BG1_LIGHT[accentIdx];
-            bg2 = BG2_LIGHT[accentIdx];
-            card = 0xFFFFFFFF;
-            chip = 0xFFF5F3FA;
-            text = 0xFF17171A;
-            sub = 0xFF6E6E73;
+            bgBase = 0xFFEDF1FC;
+            orbColors = ORBS_LIGHT[accentIdx];
+            card = 0xD6FFFFFF;
+            chip = 0x85FFFFFF;
+            text = 0xFF131624;
+            sub = 0x94161B2E;
             accent = ACCENT_LIGHT[accentIdx];
-            accentSoft = withAlpha(ACCENT_LIGHT[accentIdx], 0x1A);
-            accentBorder = withAlpha(ACCENT_LIGHT[accentIdx], 0x42);
-            divider = 0x14000000;
-            tile = 0xFFBBD9F7;
+            accentSoft = withAlpha(ACCENT_LIGHT[accentIdx], 0x1E);
+            accentBorder = withAlpha(ACCENT_LIGHT[accentIdx], 0x4C);
+            divider = 0x151B2340;
         }
     }
 
     static int withAlpha(int rgb, int alpha) {
         return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
+    }
+
+    static int mixRgb(int c1, int c2, float ratio) {
+        float inv = 1f - ratio;
+        int r = Math.round(((c1 >> 16) & 0xFF) * inv + ((c2 >> 16) & 0xFF) * ratio);
+        int g = Math.round(((c1 >> 8) & 0xFF) * inv + ((c2 >> 8) & 0xFF) * ratio);
+        int b = Math.round((c1 & 0xFF) * inv + (c2 & 0xFF) * ratio);
+        return ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
     }
 
     /** 触发无需额外权限的系统线性马达细腻刻度微震。 */
@@ -377,18 +414,36 @@ final class Ui {
     }
 
     void setupStatusBar(Activity act) {
+        Window w = act.getWindow();
+        if (w == null) return;
+        w.setBackgroundDrawable(new ColorDrawable(bgBase));
         if (Build.VERSION.SDK_INT >= 23) {
-            act.getWindow().setStatusBarColor(Color.TRANSPARENT);
-            act.getWindow().setNavigationBarColor(Color.TRANSPARENT);
-            int flags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (!dark && Build.VERSION.SDK_INT >= 26) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (!dark) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
             }
-            act.getWindow().getDecorView().setSystemUiVisibility(flags);
+            w.getDecorView().setSystemUiVisibility(flags);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                WindowInsetsController ic = w.getInsetsController();
+                if (ic != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     static void applySystemBarsPadding(ScrollView scroll) {
+        scroll.setClipToPadding(false);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             int top;
             int bottom;
@@ -405,37 +460,444 @@ final class Ui {
         });
     }
 
-    GradientDrawable bg() {
-        return new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{bg1, bg2});
+    /** 在新视图树完成布局后、第一帧上屏绘制前立即锁定原滚动位置，彻底消除切换外观回顶与闪烁。 */
+    static void restoreScrollBeforeDraw(final ScrollView sv, final int targetY) {
+        if (sv == null || targetY <= 0) return;
+        sv.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            private int tries = 0;
+
+            @Override
+            public boolean onPreDraw() {
+                tries++;
+                if (sv.getHeight() <= 0 && tries < 4) {
+                    return true;
+                }
+                if (sv.getViewTreeObserver().isAlive()) {
+                    sv.getViewTreeObserver().removeOnPreDrawListener(this);
+                }
+                int maxY = 0;
+                if (sv.getChildCount() > 0) {
+                    int childH = sv.getChildAt(0).getHeight();
+                    int availH = Math.max(0, sv.getHeight() - sv.getPaddingTop() - sv.getPaddingBottom());
+                    maxY = Math.max(0, childH - availH);
+                }
+                sv.scrollTo(0, Math.min(targetY, maxY));
+                return true;
+            }
+        });
     }
 
-    GradientDrawable cardBg(Context c) {
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(radius);
-        g.setColor(card);
-        if (coui) {
-            g.setStroke(Math.max(1, dp(c, 0.8f)), dark ? 0x1EFFFFFF : 0x10000000);
+    // ─────────────────────── 极光棱镜（Preset 3）底层动态极光底幕 & 光学玻璃渲染 ───────────────────────
+
+    /** 将页面 ScrollView 挂载到带三色呼吸流动极光球的液态底幕容器中。 */
+    FrameLayout wrapWithAmbientStage(Context c, ScrollView scroll) {
+        FrameLayout stage = new FrameLayout(c);
+        stage.setBackgroundColor(bgBase);
+        LiquidAmbientView ambient = new LiquidAmbientView(c, bgBase, orbColors);
+        stage.addView(ambient, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        scroll.setBackgroundColor(Color.TRANSPARENT);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setVerticalScrollBarEnabled(false);
+        stage.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        return stage;
+    }
+
+    /** 底层三色呼吸液态极光球：仅在前台可见时以低开销帧率缓动，离开窗口或息屏立即零开销休眠。 */
+    private static final class LiquidAmbientView extends View {
+        private final int baseColor;
+        private final int[] orbs;
+        private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final long birthElapsed = SystemClock.elapsedRealtime();
+        private boolean running = false;
+
+        private float r1, r2, r3;
+        private RadialGradient g1, g2, g3;
+        private int lastW = -1;
+
+        LiquidAmbientView(Context c, int baseColor, int[] orbs) {
+            super(c);
+            this.baseColor = baseColor;
+            this.orbs = orbs;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
+
+        private void ensureShaders(int w) {
+            if (w == lastW && g1 != null) return;
+            lastW = w;
+            r1 = Math.max(dp(getContext(), 210), w * 0.62f);
+            r2 = Math.max(dp(getContext(), 195), w * 0.56f);
+            r3 = Math.max(dp(getContext(), 225), w * 0.66f);
+            g1 = new RadialGradient(0f, 0f, r1,
+                    new int[]{orbs[0], withAlpha(orbs[0], ((orbs[0] >>> 24) * 38) / 100), 0x00000000},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+            g2 = new RadialGradient(0f, 0f, r2,
+                    new int[]{orbs[1], withAlpha(orbs[1], ((orbs[1] >>> 24) * 36) / 100), 0x00000000},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+            g3 = new RadialGradient(0f, 0f, r3,
+                    new int[]{orbs[2], withAlpha(orbs[2], ((orbs[2] >>> 24) * 36) / 100), 0x00000000},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            updateRunning();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            running = false;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            updateRunning();
+        }
+
+        private void updateRunning() {
+            boolean shouldRun = isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+            if (shouldRun && !running) {
+                running = true;
+                postInvalidateOnAnimation();
+            } else if (!shouldRun) {
+                running = false;
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawColor(baseColor);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            ensureShaders(w);
+
+            float t = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
+            float s1 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 5.5)));
+            float s2 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 6.5) + 1.3));
+            float s3 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 7.5) + 2.6));
+
+            drawOrb(canvas, g1, r1,
+                    w * 0.08f + dp(getContext(), 58) * s1,
+                    h * 0.06f + dp(getContext(), 72) * s1,
+                    1.0f + 0.11f * s1);
+            drawOrb(canvas, g2, r2,
+                    w * 0.94f - dp(getContext(), 66) * s2,
+                    h * 0.42f + dp(getContext(), 56) * s2,
+                    1.02f - 0.08f * s2);
+            drawOrb(canvas, g3, r3,
+                    w * 0.24f + dp(getContext(), 48) * s3,
+                    h * 0.90f - dp(getContext(), 68) * s3,
+                    1.0f + 0.10f * s3);
+
+            if (running) {
+                postInvalidateDelayed(36L);
+            }
+        }
+
+        private void drawOrb(Canvas canvas, RadialGradient grad, float radius,
+                             float cx, float cy, float scale) {
+            int save = canvas.save();
+            canvas.translate(cx, cy);
+            canvas.scale(scale, scale);
+            orbPaint.setShader(grad);
+            canvas.drawCircle(0f, 0f, radius, orbPaint);
+            canvas.restoreToCount(save);
+        }
+    }
+
+    /**
+     * 极光棱镜（Preset 3）多层光学玻璃卡片 Drawable：
+     * 1) 138° 三段半透明主题棱镜底填充
+     * 2) 左上角 12% 极光径向折射辉光（prism-glow）
+     * 3) 顶部镜面内高光漫反射层
+     * 4) 138° 菲涅尔三段高光渐变描边（亮白 -> 主题折射色 -> 通透白）
+     */
+    static final class PrismGlassDrawable extends Drawable {
+        private final boolean dark;
+        private final int accentRgb;
+        private final float cornerRadius;
+        private final float strokeWidth;
+        private final float sheenHeight;
+        private final boolean elevated;
+
+        private final Paint baseTintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint prismGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint topSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF fillRect = new RectF();
+        private final RectF rimRect = new RectF();
+        private final Path clipPath = new Path();
+
+        PrismGlassDrawable(Context c, boolean dark, int accentColor,
+                           float cornerRadiusPx, boolean elevated) {
+            this.dark = dark;
+            this.accentRgb = accentColor & 0x00FFFFFF;
+            this.cornerRadius = cornerRadiusPx;
+            this.strokeWidth = Math.max(1.5f, TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 1.15f, c.getResources().getDisplayMetrics()));
+            this.sheenHeight = dp(c, 22);
+            this.elevated = elevated;
+
+            baseTintPaint.setStyle(Paint.Style.FILL);
+            if (elevated) {
+                baseTintPaint.setColor(dark ? 0xEE181B2A : 0xEBFFFFFF);
+            } else {
+                baseTintPaint.setColor(dark ? 0xA8131624 : 0x7EFFFFFF);
+            }
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            prismGlowPaint.setStyle(Paint.Style.FILL);
+            topSheenPaint.setStyle(Paint.Style.FILL);
+
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(strokeWidth);
+        }
+
+        @Override
+        protected void onBoundsChange(Rect b) {
+            super.onBoundsChange(b);
+            float w = b.width();
+            float h = b.height();
+            if (w <= 0f || h <= 0f) return;
+
+            fillRect.set(b.left, b.top, b.right, b.bottom);
+            float half = strokeWidth * 0.5f;
+            rimRect.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
+
+            clipPath.reset();
+            clipPath.addRoundRect(fillRect, cornerRadius, cornerRadius, Path.Direction.CW);
+
+            int[] fillStops;
+            if (dark) {
+                fillStops = elevated
+                        ? new int[]{withAlpha(accentRgb, 0x30), 0x16FFFFFF, withAlpha(accentRgb, 0x1A)}
+                        : new int[]{withAlpha(accentRgb, 0x38), 0x10FFFFFF, withAlpha(accentRgb, 0x1E)};
+            } else {
+                fillStops = elevated
+                        ? new int[]{0xD8FFFFFF, withAlpha(accentRgb, 0x1C), 0xBEFFFFFF}
+                        : new int[]{0xBCFFFFFF, withAlpha(accentRgb, 0x20), 0x92FFFFFF};
+            }
+            fillPaint.setShader(new LinearGradient(
+                    b.left, b.top, b.left + w * 0.92f, b.bottom,
+                    fillStops, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+
+            float glowRadius = Math.max(w, h) * 0.92f;
+            prismGlowPaint.setShader(new RadialGradient(
+                    b.left + w * 0.12f, b.top, Math.max(1f, glowRadius),
+                    new int[]{withAlpha(accentRgb, dark ? 0x34 : 0x2A), 0x00000000},
+                    new float[]{0f, 0.72f}, Shader.TileMode.CLAMP));
+
+            topSheenPaint.setShader(new LinearGradient(
+                    b.left, b.top, b.left, b.top + Math.min(h, sheenHeight),
+                    dark ? 0x24FFFFFF : 0x80FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+
+            int[] rimStops = dark
+                    ? new int[]{0x92FFFFFF, withAlpha(accentRgb, 0x4C), 0x4EFFFFFF}
+                    : new int[]{0xFFFFFFFF, withAlpha(accentRgb, 0x64), 0xE2FFFFFF};
+            rimPaint.setShader(new LinearGradient(
+                    b.left, b.top, b.right, b.bottom,
+                    rimStops, new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            if (fillRect.isEmpty()) return;
+            canvas.drawRoundRect(fillRect, cornerRadius, cornerRadius, baseTintPaint);
+            canvas.drawRoundRect(fillRect, cornerRadius, cornerRadius, fillPaint);
+
+            int save = canvas.save();
+            canvas.clipPath(clipPath);
+            canvas.drawRect(fillRect, prismGlowPaint);
+            canvas.drawRect(fillRect.left, fillRect.top,
+                    fillRect.right, Math.min(fillRect.bottom, fillRect.top + sheenHeight), topSheenPaint);
+            canvas.restoreToCount(save);
+
+            float rimR = Math.max(0f, cornerRadius - strokeWidth * 0.5f);
+            canvas.drawRoundRect(rimRect, rimR, rimR, rimPaint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            baseTintPaint.setAlpha(alpha);
+            fillPaint.setAlpha(alpha);
+            prismGlowPaint.setAlpha(alpha);
+            topSheenPaint.setAlpha(alpha);
+            rimPaint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            fillPaint.setColorFilter(colorFilter);
+            rimPaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** 液态玻璃平滑跑道开关（取代系统老旧原生 Switch，带流体动画与触感微震）。 */
+    static final class LiquidSwitchView extends View {
+        interface OnChangeListener {
+            void onChanged(boolean checked);
+        }
+
+        private final boolean dark;
+        private final int accentColor;
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knobShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        private boolean checked;
+        private float progress;
+        private ValueAnimator anim;
+        private OnChangeListener listener;
+
+        LiquidSwitchView(Context c, boolean dark, int accentColor, boolean initialChecked) {
+            super(c);
+            this.dark = dark;
+            this.accentColor = accentColor;
+            this.checked = initialChecked;
+            this.progress = initialChecked ? 1f : 0f;
+
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(Math.max(1f, dp(c, 0.9f)));
+
+            knobShadowPaint.setStyle(Paint.Style.FILL);
+            knobShadowPaint.setColor(0x2A000000);
+
+            knobPaint.setStyle(Paint.Style.FILL);
+            knobPaint.setColor(0xFFFFFFFF);
+
+            setClickable(true);
+            setOnClickListener(v -> toggle());
+        }
+
+        void setOnChangeListener(OnChangeListener l) {
+            this.listener = l;
+        }
+
+        boolean isChecked() {
+            return checked;
+        }
+
+        void toggle() {
+            setChecked(!checked, true, true);
+        }
+
+        void setChecked(boolean target, boolean animate, boolean notify) {
+            if (this.checked == target) return;
+            this.checked = target;
+            if (anim != null) {
+                anim.cancel();
+                anim = null;
+            }
+            if (animate) {
+                anim = ValueAnimator.ofFloat(progress, target ? 1f : 0f);
+                anim.setDuration(190L);
+                anim.setInterpolator(new DecelerateInterpolator());
+                anim.addUpdateListener(a -> {
+                    progress = (Float) a.getAnimatedValue();
+                    invalidate();
+                });
+                anim.start();
+            } else {
+                progress = target ? 1f : 0f;
+                invalidate();
+            }
+            if (notify && listener != null) {
+                listener.onChanged(target);
+            }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            setMeasuredDimension(dp(getContext(), 47), dp(getContext(), 27));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float r = h * 0.5f;
+            int offTrack = dark ? 0x28FFFFFF : 0x20131624;
+            int onTrack = accentColor;
+            int trackRgb = mixRgb(offTrack, onTrack, progress);
+            int offA = (offTrack >>> 24) & 0xFF;
+            int onA = 0xEE;
+            int curA = Math.round(offA + (onA - offA) * progress);
+
+            trackPaint.setColor((curA << 24) | (trackRgb & 0x00FFFFFF));
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, r, r, trackPaint);
+
+            borderPaint.setColor(dark ? 0x34FFFFFF : 0x58FFFFFF);
+            float half = borderPaint.getStrokeWidth() * 0.5f;
+            rect.set(half, half, w - half, h - half);
+            canvas.drawRoundRect(rect, r - half, r - half, borderPaint);
+
+            float pad = dp(getContext(), 2.8f);
+            float knobR = (h - pad * 2f) * 0.5f;
+            float startX = pad + knobR;
+            float endX = w - pad - knobR;
+            float cx = startX + (endX - startX) * progress;
+            float cy = h * 0.5f;
+
+            canvas.drawCircle(cx, cy + dp(getContext(), 0.8f), knobR + 0.6f, knobShadowPaint);
+            canvas.drawCircle(cx, cy, knobR, knobPaint);
+        }
+    }
+
+    GradientDrawable bg() {
+        return new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{bgBase, bgBase});
+    }
+
+    Drawable cardBg(Context c) {
+        return new PrismGlassDrawable(c, dark, accent, radius, false);
+    }
+
+    Drawable prismSurface(Context c, float cornerRadiusDp, boolean elevated) {
+        return new PrismGlassDrawable(c, dark, accent, dp(c, cornerRadiusDp), elevated);
+    }
+
+    /** 卡片内部磨砂小舱（用于双速率舱、2x2 状态矩阵、本机环境标签与可展开更新日志小胶囊）。 */
+    GradientDrawable podBg(Context c, float radiusDp) {
+        GradientDrawable g = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                dark ? new int[]{0x1DFFFFFF, 0x11FFFFFF} : new int[]{0x9EFFFFFF, 0x74FFFFFF});
+        g.setCornerRadius(dp(c, radiusDp));
+        g.setStroke(Math.max(1, dp(c, 0.85f)), dark ? 0x22FFFFFF : 0xBDFFFFFF);
         return g;
     }
 
     GradientDrawable chipBg() {
         GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(radius);
+        g.setCornerRadius(innerRadius);
         g.setColor(chip);
         return g;
     }
 
-    GradientDrawable topCircleBg(Context c) {
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(c, 20));
-        g.setColor(dark ? 0xFF282634 : 0xF7FFFFFF);
-        g.setStroke(Math.max(1, dp(c, 0.8f)), dark ? 0x24FFFFFF : 0x12383050);
-        return g;
+    Drawable topCircleBg(Context c) {
+        return new PrismGlassDrawable(c, dark, accent, dp(c, 20), false);
     }
 
-    ImageView topIconButton(Context c, String desc, android.graphics.drawable.Drawable icon,
-                            View.OnClickListener click) {
+    ImageView topIconButton(Context c, String desc, Drawable icon, View.OnClickListener click) {
         ImageView iv = new ImageView(c);
         iv.setImageDrawable(icon);
         iv.setContentDescription(desc);
@@ -444,6 +906,9 @@ final class Ui {
         int size = dp(c, 40);
         int pad = dp(c, 10);
         iv.setPadding(pad, pad, pad, pad);
+        if (Build.VERSION.SDK_INT >= 21) {
+            iv.setElevation(dp(c, 2f));
+        }
         iv.setOnClickListener(v -> {
             performClickHaptic(v);
             if (click != null) click.onClick(v);
@@ -453,7 +918,7 @@ final class Ui {
     }
 
     int topIconColor() {
-        return dark ? 0xFFEAEAF2 : 0xFF383A48;
+        return dark ? 0xFFF2F4FA : 0xFF1F2438;
     }
 
     GradientDrawable roundRing(int fillColor, float r, int strokeWidth, int strokeColor) {
@@ -466,19 +931,8 @@ final class Ui {
         return g;
     }
 
-    GradientDrawable glass(Context c, float r) {
-        if (coui) {
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(c, 14));
-            g.setColor(card);
-            g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x26FFFFFF : 0x14000000);
-            return g;
-        }
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                dark ? new int[]{0x33FFFFFF, 0x14FFFFFF} : new int[]{0xEEFFFFFF, 0xBCFFFFFF});
-        g.setCornerRadius(r);
-        g.setStroke(Math.max(1, dp(c, 1f)), dark ? 0x2EFFFFFF : 0x88FFFFFF);
-        return g;
+    Drawable glass(Context c, float r) {
+        return new PrismGlassDrawable(c, dark, accent, r, false);
     }
 
     TextView text(Context c, CharSequence s, float sp, int color, boolean bold) {
@@ -491,8 +945,8 @@ final class Ui {
     }
 
     TextView sectionTitle(Context c, String s) {
-        TextView tv = text(c, s, coui ? 13.5f : 14f, sub, true);
-        tv.setPadding(dp(c, 6), dp(c, 16), 0, dp(c, 8));
+        TextView tv = text(c, s, 13f, sub, true);
+        tv.setPadding(dp(c, 5), dp(c, 14), 0, dp(c, 7));
         return tv;
     }
 
@@ -510,8 +964,8 @@ final class Ui {
     LinearLayout groupCard(Context c) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
-        int pH = dp(c, coui ? 14 : 16);
-        int pV = dp(c, 4);
+        int pH = dp(c, coui ? 14 : 15);
+        int pV = dp(c, 3);
         box.setPadding(pH, pV, pH, pV);
         box.setBackground(cardBg(c));
         box.setLayoutParams(lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -523,7 +977,7 @@ final class Ui {
         View line = new View(c);
         line.setBackgroundColor(divider);
         line.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 0.6f))));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 0.7f))));
         return line;
     }
 
@@ -536,10 +990,7 @@ final class Ui {
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true);
         b.setPadding(dp(c, 10), dp(c, 13.5f), dp(c, 10), dp(c, 13.5f));
-        b.setBackground(glass(c, radius + dp(c, 8)));
-        if (!coui) {
-            b.setElevation(dp(c, 1.2f));
-        }
+        b.setBackground(glass(c, radius));
         b.setOnClickListener(v -> {
             performClickHaptic(v);
             if (click != null) click.onClick(v);
@@ -547,7 +998,7 @@ final class Ui {
         return b;
     }
 
-    // ─────────────────────── 悬浮圆角弹出选择菜单 ───────────────────────
+    // ─────────────────────── 极光棱镜悬浮圆角弹出选择菜单 ───────────────────────
 
     PopupWindow showDropdownPopup(Context ctx, final View anchorRow,
                                   String[] options, int selectedIdx,
@@ -567,17 +1018,15 @@ final class Ui {
         int innerPad = dp(ctx, 7);
         menuCard.setPadding(innerPad, innerPad, innerPad, innerPad);
 
-        int menuSurface = dark ? 0xFF191A22 : 0xFFFFFFFF;
-        int menuBorder = dark ? 0x2AFFFFFF : 0x14000000;
-        float menuRadius = dp(ctx, coui ? 16 : 22);
-        menuCard.setBackground(roundRing(menuSurface, menuRadius, Math.max(1, dp(ctx, 0.9f)), menuBorder));
+        float menuRadiusDp = coui ? 16f : 22f;
+        menuCard.setBackground(prismSurface(ctx, menuRadiusDp, true));
         if (Build.VERSION.SDK_INT >= 21) {
-            menuCard.setElevation(dp(ctx, 14));
+            menuCard.setElevation(dp(ctx, 16));
         }
 
         Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         measurePaint.setTextSize(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, 15.5f, ctx.getResources().getDisplayMetrics()));
+                TypedValue.COMPLEX_UNIT_SP, 15f, ctx.getResources().getDisplayMetrics()));
         measurePaint.setFakeBoldText(true);
         float maxTextW = 0f;
         for (String opt : options) {
@@ -589,7 +1038,7 @@ final class Ui {
         int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
         int targetMenuW = Math.min(
                 screenW - dp(ctx, 40),
-                Math.max(dp(ctx, 178), Math.round(maxTextW) + dp(ctx, 50)));
+                Math.max(dp(ctx, 178), Math.round(maxTextW) + dp(ctx, 52)));
 
         final PopupWindow popup = new PopupWindow(
                 outer,
@@ -606,11 +1055,11 @@ final class Ui {
         for (int i = 0; i < options.length; i++) {
             final int idx = i;
             boolean sel = (i == selectedIdx);
-            TextView item = text(ctx, options[i], 15.5f, sel ? accent : text, sel);
+            TextView item = text(ctx, options[i], 15f, sel ? accent : text, sel);
             item.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
             item.setSingleLine(true);
             if (sel) {
-                item.setBackground(roundRing(accentSoft, itemRadius, 0, 0));
+                item.setBackground(roundRing(accentSoft, itemRadius, Math.max(1, dp(ctx, 0.8f)), accentBorder));
             }
             item.setOnClickListener(v -> {
                 performClickHaptic(v);
@@ -629,9 +1078,9 @@ final class Ui {
         outer.addView(menuCard, new FrameLayout.LayoutParams(
                 targetMenuW, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        final android.graphics.drawable.Drawable prevBg = anchorRow.getBackground();
+        final Drawable prevBg = anchorRow.getBackground();
         anchorRow.setBackground(roundRing(
-                dark ? 0x16FFFFFF : 0x09000000, dp(ctx, 12), 0, 0));
+                dark ? 0x16FFFFFF : 0x104C6DF7, dp(ctx, 12), 0, 0));
         popup.setOnDismissListener(() -> anchorRow.setBackground(prevBg));
 
         outer.measure(
@@ -667,7 +1116,7 @@ final class Ui {
         return popup;
     }
 
-    // ─────────────────────── 定制圆角弹窗系统（含实时厚胶囊下载进度弹窗） ───────────────────────
+    // ─────────────────────── 极光棱镜液态玻璃模态弹窗系统（Android 12+ 硬件背景模糊增强） ───────────────────────
 
     private Dialog createBaseDialog(Activity act, LinearLayout contentBox, boolean cancelable) {
         final Dialog dialog = new Dialog(act);
@@ -681,12 +1130,14 @@ final class Ui {
             outer.setOnClickListener(v -> dialog.dismiss());
         }
 
-        float dlgRadius = dp(act, coui ? 20 : 28);
+        float dlgRadiusDp = coui ? 20f : 28f;
         contentBox.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(act, 22);
         contentBox.setPadding(pad, dp(act, 24), pad, pad);
-        contentBox.setBackground(roundRing(card, dlgRadius,
-                Math.max(1, dp(act, 0.8f)), dark ? 0x24FFFFFF : 0x10000000));
+        contentBox.setBackground(prismSurface(act, dlgRadiusDp, true));
+        if (Build.VERSION.SDK_INT >= 21) {
+            contentBox.setElevation(dp(act, 18));
+        }
         contentBox.setClickable(true);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -700,7 +1151,16 @@ final class Ui {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(dark ? 0.64f : 0.42f);
+            w.setDimAmount(dark ? 0.56f : 0.34f);
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                    WindowManager.LayoutParams attrs = w.getAttributes();
+                    attrs.setBlurBehindRadius(dp(act, 22));
+                    w.setAttributes(attrs);
+                } catch (Throwable ignored) {
+                }
+            }
         }
 
         contentBox.setAlpha(0f);
@@ -719,28 +1179,24 @@ final class Ui {
     private TextView dialogPillButton(Context c, String label, int mode, View.OnClickListener click) {
         TextView btn = new TextView(c);
         btn.setText(label);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         btn.getPaint().setFakeBoldText(true);
         btn.setGravity(Gravity.CENTER);
         int hPad = dp(c, 16);
-        int vPad = dp(c, 13);
+        int vPad = dp(c, 12.5f);
         btn.setPadding(hPad, vPad, hPad, vPad);
 
-        float pillRadius = dp(c, coui ? 14 : 24);
-        int bgColor;
-        int fgColor;
+        float pillRadius = dp(c, coui ? 14 : 22);
         if (mode == 2) {
-            bgColor = accentFill;
-            fgColor = 0xFFFFFFFF;
+            btn.setTextColor(0xFFFFFFFF);
+            btn.setBackground(roundRing(accentFill, pillRadius, 0, 0));
         } else if (mode == 1) {
-            bgColor = accentSoft;
-            fgColor = accent;
+            btn.setTextColor(accent);
+            btn.setBackground(roundRing(accentSoft, pillRadius, Math.max(1, dp(c, 0.8f)), accentBorder));
         } else {
-            bgColor = chip;
-            fgColor = sub;
+            btn.setTextColor(sub);
+            btn.setBackground(podBg(c, coui ? 14 : 22));
         }
-        btn.setTextColor(fgColor);
-        btn.setBackground(roundRing(bgColor, pillRadius, 0, 0));
         btn.setOnClickListener(v -> {
             performClickHaptic(v);
             if (click != null) click.onClick(v);
@@ -753,16 +1209,16 @@ final class Ui {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, true);
 
-        TextView title = text(act, titleStr, 19f, text, true);
+        TextView title = text(act, titleStr, 18.5f, text, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView msg = text(act, messageStr, 14.5f, sub, false);
+        TextView msg = text(act, messageStr, 14f, sub, false);
         msg.setGravity(Gravity.CENTER);
         msg.setLineSpacing(0, 1.3f);
         box.addView(msg, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 12), dp(act, 22)));
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 12), dp(act, 20)));
 
         TextView okBtn = dialogPillButton(act, btnLabel == null ? "知道了" : btnLabel, 1, v -> {
             dialog.dismiss();
@@ -780,13 +1236,13 @@ final class Ui {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, true);
 
-        TextView title = text(act, titleStr, 19f, text, true);
+        TextView title = text(act, titleStr, 18.5f, text, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
         if (subtitleStr != null && !subtitleStr.isEmpty()) {
-            TextView subTv = text(act, subtitleStr, 13.5f, sub, false);
+            TextView subTv = text(act, subtitleStr, 13f, sub, false);
             subTv.setGravity(Gravity.CENTER);
             subTv.setLineSpacing(0, 1.25f);
             box.addView(subTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -797,8 +1253,8 @@ final class Ui {
             ScrollView noteScroll = new ScrollView(act);
             int notePad = dp(act, 14);
             noteScroll.setPadding(notePad, dp(act, 12), notePad, dp(act, 12));
-            noteScroll.setBackground(roundRing(chip, dp(act, coui ? 12 : 16), 0, 0));
-            TextView noteTv = text(act, detailNotes, 13.5f, text, false);
+            noteScroll.setBackground(podBg(act, coui ? 12 : 16));
+            TextView noteTv = text(act, detailNotes, 13f, text, false);
             noteTv.setLineSpacing(0, 1.32f);
             noteScroll.addView(noteTv);
             box.addView(noteScroll, lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -833,7 +1289,7 @@ final class Ui {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, true);
 
-        TextView title = text(act, titleStr, 19f, text, true);
+        TextView title = text(act, titleStr, 18.5f, text, true);
         title.setGravity(Gravity.CENTER);
         box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -845,30 +1301,31 @@ final class Ui {
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 6), dp(act, 8)));
         }
 
-        float itemRadius = dp(act, coui ? 13 : 18);
+        float itemRadiusDp = coui ? 13f : 18f;
+        float itemRadiusPx = dp(act, itemRadiusDp);
         for (int i = 0; i < titles.length; i++) {
             final int idx = i;
             boolean rec = (i == recommendedIdx);
 
             LinearLayout item = new LinearLayout(act);
             item.setOrientation(LinearLayout.VERTICAL);
-            int ipH = dp(act, 16);
-            int ipV = dp(act, 13);
+            int ipH = dp(act, 15);
+            int ipV = dp(act, 12.5f);
             item.setPadding(ipH, ipV, ipH, ipV);
             item.setBackground(rec
-                    ? roundRing(accentSoft, itemRadius, Math.max(1, dp(act, 1f)), accentBorder)
-                    : roundRing(chip, itemRadius, 0, 0));
+                    ? roundRing(accentSoft, itemRadiusPx, Math.max(1, dp(act, 1f)), accentBorder)
+                    : podBg(act, itemRadiusDp));
 
             LinearLayout head = new LinearLayout(act);
             head.setOrientation(LinearLayout.HORIZONTAL);
             head.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView t = text(act, titles[i], 15.5f, rec ? accent : text, true);
+            TextView t = text(act, titles[i], 15f, rec ? accent : text, true);
             head.addView(t, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             if (rec) {
-                TextView badge = text(act, "推荐", 11f, 0xFFFFFFFF, true);
+                TextView badge = text(act, "推荐", 10.8f, 0xFFFFFFFF, true);
                 badge.setPadding(dp(act, 8), dp(act, 2), dp(act, 8), dp(act, 2));
                 badge.setBackground(roundRing(accentFill, dp(act, 10), 0, 0));
                 head.addView(badge);
@@ -876,8 +1333,8 @@ final class Ui {
             item.addView(head);
 
             if (descs != null && i < descs.length && descs[i] != null) {
-                TextView d = text(act, descs[i], 12f, sub, false);
-                d.setPadding(0, dp(act, 4), 0, 0);
+                TextView d = text(act, descs[i], 11.8f, sub, false);
+                d.setPadding(0, dp(act, 3.5f), 0, 0);
                 item.addView(d);
             }
 
@@ -887,12 +1344,12 @@ final class Ui {
                 if (cb != null) cb.onSelect(idx);
             });
             box.addView(item, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 10), 0));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 9), 0));
         }
 
         TextView cancelBtn = dialogPillButton(act, "取消", 0, v -> dialog.dismiss());
         box.addView(cancelBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 16), 0));
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 15), 0));
 
         dialog.show();
         return dialog;
@@ -1040,7 +1497,7 @@ final class Ui {
 
         CapsuleProgressView barView = new CapsuleProgressView(
                 act,
-                dark ? 0x22FFFFFF : 0x1417171A,
+                dark ? 0x24FFFFFF : 0x16131624,
                 dark ? accent : accentFill);
         box.addView(barView, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(act, 22), dp(act, 18), dp(act, 10)));
@@ -1090,7 +1547,7 @@ final class Ui {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         if (rightGap) {
-            p.rightMargin = dp(c, 8);
+            p.rightMargin = dp(c, 9);
         }
         return p;
     }
@@ -1099,7 +1556,7 @@ final class Ui {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         if (rightGap) {
-            p.rightMargin = dp(c, 8);
+            p.rightMargin = dp(c, 7);
         }
         return p;
     }

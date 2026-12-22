@@ -11,8 +11,10 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +22,8 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -27,9 +31,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 模块桌面首页（v42 紧凑视觉统一改版）：
- * - 彩色圆点胶囊运行状态卡片、等宽数字实时网速卡片、紧凑单行设备信息分组卡片
- * - 双栏紧凑快捷操作栏与带实时百分比厚胶囊进度条的安全云更新（全模块唯一联网功能）
+ * 模块桌面首页（v44 全新 Bento 极光棱镜液态玻璃旗舰架构）：
+ * - 紧凑品牌顶栏 + 统一主视觉实时双速率舱（高速 ≥ 1.0 MB/s 自动点亮主题色）与 2x2 核心健康胶囊矩阵
+ * - 抬手即达 2x2 Bento 液态玻璃快捷操作磁贴（打开 FlClash / 打开星流 / 快捷重启 / 检查更新）
+ * - 底部清爽可折叠磨砂胶囊抽屉（本机环境 2x2 磨砂标签 + 快速上手指南），从设置页改完外观返回时原地无缝换肤不回顶
  */
 public class MainActivity extends Activity {
     public static final String PACKAGE = IslandModule.PACKAGE;
@@ -45,17 +50,28 @@ public class MainActivity extends Activity {
 
     private Ui ui;
     private String signature;
+    private ScrollView homeScroll;
+    private boolean envDrawerOpen = false;
+    private boolean guideDrawerOpen = false;
+
+    // 主视觉实时状态与双速率舱引用
+    private TextView heroLiveBadge;
+    private TextView heroNodeTag;
+    private TextView upSpeedVal;
+    private TextView downSpeedVal;
     private TextView sysuiStatus;
     private TextView flClashStatus;
     private TextView islandStatus;
     private TextView streamStatus;
-    private TextView speedTitle;
-    private TextView speedLine;
-    private TextView hint;
+    private TextView hintTv;
+    private TextView updateTileSub;
+
     private Dialog activeDialog;
 
     private boolean gotFlClash;
     private boolean gotSysUi;
+    private boolean proxyActiveNow;
+    private String lastIslandState;
     private boolean updatePrompted = false;
     private boolean receiverRegistered = false;
 
@@ -93,9 +109,28 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+        int restoredY = 0;
+        if (savedInstanceState != null) {
+            restoredY = savedInstanceState.getInt("home_scroll_y", 0);
+            envDrawerOpen = savedInstanceState.getBoolean("home_env_open", false);
+            guideDrawerOpen = savedInstanceState.getBoolean("home_guide_open", false);
+        }
         ui.setupStatusBar(this);
         setContentView(buildUi());
+        if (restoredY > 0) {
+            Ui.restoreScrollBeforeDraw(homeScroll, restoredY);
+        }
         handleJustUpdatedIntent(getIntent());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (homeScroll != null) {
+            outState.putInt("home_scroll_y", homeScroll.getScrollY());
+        }
+        outState.putBoolean("home_env_open", envDrawerOpen);
+        outState.putBoolean("home_guide_open", guideDrawerOpen);
     }
 
     @Override
@@ -127,11 +162,31 @@ public class MainActivity extends Activity {
         }, 250L);
     }
 
+    private void rebuildHomeInPlace() {
+        int savedY = homeScroll != null ? homeScroll.getScrollY() : 0;
+        int topPad = homeScroll != null ? homeScroll.getPaddingTop() : 0;
+        int botPad = homeScroll != null ? homeScroll.getPaddingBottom() : 0;
+        dismissActiveDialog();
+        ui = new Ui(this);
+        signature = ui.signature();
+        ui.setupStatusBar(this);
+        View newRoot = buildUi();
+        if (homeScroll != null && (topPad > 0 || botPad > 0)) {
+            homeScroll.setPadding(0, topPad, 0, botPad);
+        }
+        setContentView(newRoot);
+        if (Build.VERSION.SDK_INT >= 20 && homeScroll != null) {
+            homeScroll.requestApplyInsets();
+        }
+        Ui.restoreScrollBeforeDraw(homeScroll, savedY);
+        refreshStatusNow();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         if (ui == null || !new Ui(this).signature().equals(signature)) {
-            recreate();
+            rebuildHomeInPlace();
         }
     }
 
@@ -139,8 +194,7 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         if (ui != null && !new Ui(this).signature().equals(signature)) {
-            recreate();
-            return;
+            rebuildHomeInPlace();
         }
         IntentFilter filter = new IntentFilter(ACTION_STATUS);
         if (!receiverRegistered) {
@@ -152,6 +206,7 @@ public class MainActivity extends Activity {
             receiverRegistered = true;
         }
         refreshStatusNow();
+        handler.removeCallbacks(heartbeatTask);
         handler.postDelayed(heartbeatTask, HEARTBEAT_MS);
         checkUpdate(false);
     }
@@ -189,6 +244,8 @@ public class MainActivity extends Activity {
     private void refreshStatusNow() {
         gotFlClash = false;
         gotSysUi = false;
+        proxyActiveNow = false;
+        lastIslandState = null;
         resetStatus();
         refreshStreamVersion();
         sendQuery(true);
@@ -222,6 +279,15 @@ public class MainActivity extends Activity {
     private void checkUpdate(boolean manual) {
         UpdateChecker.check(this, info -> {
             if (!isAlive()) return;
+            if (updateTileSub != null) {
+                if (info.hasUpdate && info.versionName != null) {
+                    updateTileSub.setText("发现新版 v" + info.versionName);
+                    updateTileSub.setTextColor(ui.accent);
+                } else if (info.message != null && info.message.contains("最新")) {
+                    updateTileSub.setText("当前已是最新版");
+                    updateTileSub.setTextColor(ui.sub);
+                }
+            }
             if (info.hasUpdate && (!updatePrompted || manual)) {
                 updatePrompted = true;
                 dismissActiveDialog();
@@ -285,89 +351,167 @@ public class MainActivity extends Activity {
     }
 
     private void resetStatus() {
-        setStatus(sysuiStatus, "检测中", STATE_GREY);
-        setStatus(flClashStatus, "检测中", STATE_GREY);
-        setStatus(islandStatus, "检测中", STATE_GREY);
-        if (speedTitle != null) speedTitle.setText("当前网速");
-        if (speedLine != null) speedLine.setText("—");
-        if (hint != null) hint.setText("正在查询 SystemUI 与 FlClash 运行状态…");
+        setMatrixState(sysuiStatus, "检测中", STATE_GREY);
+        setMatrixState(flClashStatus, "检测中", STATE_GREY);
+        setMatrixState(islandStatus, "检测中", STATE_GREY);
+        setHeroLiveBadge("正在检测状态…", STATE_GREY);
+        if (heroNodeTag != null) {
+            heroNodeTag.setText("等待响应");
+        }
+        if (upSpeedVal != null) {
+            upSpeedVal.setText("—");
+            upSpeedVal.setTextColor(ui.text);
+        }
+        if (downSpeedVal != null) {
+            downSpeedVal.setText("—");
+            downSpeedVal.setTextColor(ui.text);
+        }
+        if (hintTv != null) {
+            hintTv.setVisibility(View.GONE);
+        }
     }
 
     private void refreshStreamVersion() {
         String streamVersion = Ui.versionOf(this, IslandModule.ASTRAFLOW);
         if (streamVersion == null) {
-            setStatus(streamStatus, "未安装", STATE_ERR);
+            setMatrixState(streamStatus, "未安装", STATE_ERR);
         } else {
-            setStatus(streamStatus, "v" + streamVersion, STATE_OK);
+            setMatrixState(streamStatus, "v" + streamVersion, STATE_OK);
         }
     }
 
     private void afterTimeout() {
         if (!isAlive()) return;
         if (!gotSysUi) {
-            setStatus(sysuiStatus, "未生效", STATE_ERR);
+            setMatrixState(sysuiStatus, "未生效", STATE_ERR);
         }
         if (!gotFlClash) {
             boolean installed = Ui.versionOf(this, IslandModule.FLCLASH) != null;
-            setStatus(flClashStatus, installed ? "未运行" : "未安装", installed ? STATE_WARN : STATE_ERR);
-            setStatus(islandStatus, "等待连接", STATE_GREY);
-            if (hint != null) {
-                hint.setText(installed
-                        ? "未收到 FlClash 响应。请打开 FlClash；若仍无反应，请在 LSPosed 勾选「系统界面」与「FlClash」后点左上角快捷重启。"
-                        : "当前设备尚未安装 FlClash（com.follow.clash）。");
+            setMatrixState(flClashStatus, installed ? "未运行" : "未安装", installed ? STATE_WARN : STATE_ERR);
+            setMatrixState(islandStatus, "等待连接", STATE_GREY);
+            setHeroLiveBadge(!gotSysUi ? "作用域待激活" : (installed ? "等待 FlClash 启动" : "未安装 FlClash"),
+                    !gotSysUi || !installed ? STATE_ERR : STATE_WARN);
+            if (heroNodeTag != null) {
+                heroNodeTag.setText("待连接");
             }
+            showDiagnosticHint(installed
+                    ? "未收到 FlClash 响应：请打开 FlClash，或在 LSPosed 勾选「系统界面」与「FlClash」后点下方「快捷重启」。"
+                    : "当前设备尚未安装 FlClash（com.follow.clash）。");
+        } else if (!gotSysUi) {
+            setHeroLiveBadge("系统界面未放行", STATE_WARN);
+            showDiagnosticHint("FlClash 已连接，但系统界面 Hook 未响应；请点下方「快捷重启」重载系统界面。");
         }
     }
 
     private void applyState(String state, int sysui, String text, String title, Boolean running) {
         if (sysui == 1) {
             gotSysUi = true;
-            setStatus(sysuiStatus, "已就绪", STATE_OK);
+            setMatrixState(sysuiStatus, "已就绪", STATE_OK);
         } else if (sysui == 0) {
             gotSysUi = true;
-            setStatus(sysuiStatus, "未生效", STATE_ERR);
+            setMatrixState(sysuiStatus, "未生效", STATE_ERR);
         }
 
-        if (state == null && text == null && running == null) {
-            return;
-        }
-
-        gotFlClash = true;
-        boolean proxyOn = running != null ? running : (text != null && !text.trim().isEmpty());
-        setStatus(flClashStatus, proxyOn ? "代理运行中" : "已就绪", STATE_OK);
-
-        if ("READY".equals(state)) {
-            setStatus(islandStatus, "已连接", STATE_OK);
-        } else if ("WAITING".equals(state)) {
-            setStatus(islandStatus, "等待宿主", STATE_WARN);
-        } else if ("NOT_INSTALLED".equals(state)) {
-            setStatus(islandStatus, "未装星流", STATE_ERR);
-        } else if ("REJECTED".equals(state)) {
-            setStatus(islandStatus, "权限被拒", STATE_ERR);
-        } else {
-            setStatus(islandStatus, state == null ? "未知" : state, STATE_GREY);
-        }
-
-        if (speedTitle != null) {
-            String cfg = (title != null && !title.trim().isEmpty()) ? ("当前网速 · " + title.trim()) : "当前网速";
-            speedTitle.setText(proxyOn ? cfg : "当前网速");
-        }
-        if (speedLine != null) {
-            String clean = text == null ? "" : text.trim();
-            speedLine.setText(proxyOn && !clean.isEmpty() ? clean : "代理未开启");
-        }
-        if (hint != null) {
-            if (!gotSysUi) {
-                hint.setText("FlClash 已连接，但系统界面 Hook 尚未响应；请点左上角重启系统界面以放行星河岛投送权限。");
-            } else if (proxyOn) {
-                hint.setText("正在将实时上传 / 下载网速同步至星河岛胶囊与卡片。");
-            } else {
-                hint.setText("双进程 Hook 均已就绪，打开 FlClash 启动代理即可在星河岛看到实时网速。");
+        if (state != null || text != null || running != null) {
+            gotFlClash = true;
+            if (state != null) {
+                lastIslandState = state;
             }
+            proxyActiveNow = running != null ? running : (text != null && !text.trim().isEmpty());
+            setMatrixState(flClashStatus, proxyActiveNow ? "运行中" : "已就绪", STATE_OK);
+
+            if ("READY".equals(lastIslandState)) {
+                setMatrixState(islandStatus, "已连接", STATE_OK);
+            } else if ("WAITING".equals(lastIslandState)) {
+                setMatrixState(islandStatus, "等待宿主", STATE_WARN);
+            } else if ("NOT_INSTALLED".equals(lastIslandState)) {
+                setMatrixState(islandStatus, "未装星流", STATE_ERR);
+            } else if ("REJECTED".equals(lastIslandState)) {
+                setMatrixState(islandStatus, "权限被拒", STATE_ERR);
+            } else {
+                setMatrixState(islandStatus, lastIslandState == null ? "已就绪" : lastIslandState, STATE_GREY);
+            }
+
+            if (heroNodeTag != null) {
+                String cleanTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "代理运行中";
+                heroNodeTag.setText(proxyActiveNow ? cleanTitle : "代理未开启");
+            }
+
+            updateTwinSpeedPods(text, proxyActiveNow);
+        }
+
+        if (gotFlClash) {
+            if ("NOT_INSTALLED".equals(lastIslandState)) {
+                setHeroLiveBadge("未安装星流宿主", STATE_ERR);
+                showDiagnosticHint("未检测到星流宿主（com.astraflow.tool），安装星流后即可投送星河岛胶囊。");
+            } else if ("REJECTED".equals(lastIslandState)) {
+                setHeroLiveBadge("投送权限被拒", STATE_ERR);
+                showDiagnosticHint("星河岛投送权限被拒绝，请确认系统界面作用域已勾选并点「快捷重启」。");
+            } else if (proxyActiveNow && "READY".equals(lastIslandState)) {
+                setHeroLiveBadge("星河岛实时投送中", STATE_OK);
+                hideDiagnosticHint();
+            } else if (proxyActiveNow) {
+                setHeroLiveBadge("代理运行中", STATE_OK);
+                hideDiagnosticHint();
+            } else {
+                setHeroLiveBadge("双进程已就绪", STATE_OK);
+                hideDiagnosticHint();
+            }
+        } else if (gotSysUi) {
+            setHeroLiveBadge("系统界面已就绪", STATE_OK);
         }
     }
 
-    // ─────────────────────── 界面构建 ───────────────────────
+    private void updateTwinSpeedPods(String rawText, boolean proxyOn) {
+        if (upSpeedVal == null || downSpeedVal == null) return;
+        if (!proxyOn || rawText == null || rawText.trim().isEmpty()) {
+            upSpeedVal.setText(proxyOn ? "0 B/s" : "—");
+            upSpeedVal.setTextColor(ui.text);
+            downSpeedVal.setText(proxyOn ? "0 B/s" : "—");
+            downSpeedVal.setTextColor(ui.text);
+            return;
+        }
+        String[] parts = Bridge.splitSpeed(rawText);
+        String upRaw = (parts.length > 0 && parts[0] != null) ? parts[0] : "";
+        String downRaw = (parts.length > 1 && parts[1] != null) ? parts[1] : "";
+
+        upSpeedVal.setText(formatPodRate(upRaw));
+        upSpeedVal.setTextColor(Bridge.isHighSpeedRate(upRaw) ? ui.accent : ui.text);
+
+        downSpeedVal.setText(formatPodRate(downRaw));
+        downSpeedVal.setTextColor(Bridge.isHighSpeedRate(downRaw) ? ui.accent : ui.text);
+    }
+
+    private static String formatPodRate(String rate) {
+        if (rate == null || rate.isEmpty()) return "0 B/s";
+        int split = 0;
+        while (split < rate.length()) {
+            char c = rate.charAt(split);
+            if ((c >= '0' && c <= '9') || c == '.') {
+                split++;
+            } else {
+                break;
+            }
+        }
+        if (split > 0 && split < rate.length()) {
+            return rate.substring(0, split) + " " + rate.substring(split) + "/s";
+        }
+        return rate.endsWith("/s") ? rate : (rate + "/s");
+    }
+
+    private void showDiagnosticHint(String msg) {
+        if (hintTv == null) return;
+        hintTv.setText(msg);
+        hintTv.setVisibility(View.VISIBLE);
+    }
+
+    private void hideDiagnosticHint() {
+        if (hintTv != null) {
+            hintTv.setVisibility(View.GONE);
+        }
+    }
+
+    // ─────────────────────── Bento 极光棱镜液态玻璃首页构建 ───────────────────────
 
     private int dp(float v) {
         return Ui.dp(this, v);
@@ -375,168 +519,424 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackground(ui.bg());
+        this.homeScroll = scroll;
         Ui.applySystemBarsPadding(scroll);
 
-        final int pad = dp(16);
+        final int pad = dp(15);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, dp(8), pad, dp(28));
+        root.setPadding(pad, dp(8), pad, dp(26));
         scroll.addView(root);
 
-        // 顶栏：左右对称双圆按钮（左：快捷重启，右：设置）
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        int iconPx = dp(20);
-        int iconColor = ui.topIconColor();
-        topBar.addView(ui.topIconButton(this, "快捷重启",
-                Icons.restart(this, iconColor, iconPx), v -> showRestartDialog()));
-        topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        topBar.addView(ui.topIconButton(this, "设置",
-                Icons.gear(this, iconColor, iconPx),
-                v -> startActivity(new Intent(this, SettingsActivity.class))));
-        root.addView(topBar);
+        String myVer = Ui.versionOf(this, getPackageName());
+        final String verStr = "v" + (myVer == null ? IslandModule.VERSION_NAME : myVer);
 
-        // 头部：圆形图标 + 模块名 + 可点选版本徽章
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setGravity(Gravity.CENTER_HORIZONTAL);
-        hero.setPadding(0, dp(2), 0, dp(8));
+        // 0. 紧凑左对齐品牌顶栏 + 右侧圆形液态玻璃设置按钮
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(2), dp(4), dp(2), dp(12));
+
+        FrameLayout avatarFrame = new FrameLayout(this);
+        int outerAvatarPx = dp(44);
+        int innerAvatarPx = dp(40);
+        GradientDrawable avatarRing = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xF2FFFFFF, Ui.withAlpha(ui.accent, 0x7A)});
+        avatarRing.setCornerRadius(dp(15));
+        avatarFrame.setBackground(avatarRing);
+        int avatarPad = dp(2);
+        avatarFrame.setPadding(avatarPad, avatarPad, avatarPad, avatarPad);
+        if (Build.VERSION.SDK_INT >= 21) {
+            avatarFrame.setElevation(dp(3));
+        }
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_launcher);
-        int ls = dp(88);
         logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
         Drawable bgDrawable = logo.getDrawable();
         if (bgDrawable instanceof BitmapDrawable) {
             Bitmap src = ((BitmapDrawable) bgDrawable).getBitmap();
-            Bitmap round = roundBitmap(src, ls);
-            if (round != null) logo.setImageBitmap(round);
+            Bitmap rounded = roundedRectBitmap(src, innerAvatarPx, dp(13));
+            if (rounded != null) logo.setImageBitmap(rounded);
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ls, ls);
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
-        hero.addView(logo, lp);
+        avatarFrame.addView(logo, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        header.addView(avatarFrame, new LinearLayout.LayoutParams(outerAvatarPx, outerAvatarPx));
 
-        TextView name = ui.text(this, "Hoshi no Capsule", 24f, ui.accent, true);
-        name.setGravity(Gravity.CENTER);
-        name.setPadding(0, dp(10), 0, 0);
-        hero.addView(name, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout brandCol = new LinearLayout(this);
+        brandCol.setOrientation(LinearLayout.VERTICAL);
+        brandCol.setPadding(dp(11), 0, dp(8), 0);
 
-        String myVer = Ui.versionOf(this, getPackageName());
-        String verStr = "v" + (myVer == null ? IslandModule.VERSION_NAME : myVer);
-        TextView verPill = ui.text(this, verStr, 12f, ui.accent, true);
-        verPill.setPadding(dp(11), dp(3.5f), dp(11), dp(3.5f));
-        verPill.setBackground(ui.roundRing(ui.accentSoft, dp(12), Math.max(1, dp(0.7f)), ui.accentBorder));
-        verPill.setOnClickListener(v -> {
+        TextView brandName = ui.text(this, "Hoshi no Capsule", 19.5f, ui.text, true);
+        brandName.setSingleLine(true);
+        brandCol.addView(brandName);
+
+        LinearLayout brandSubRow = new LinearLayout(this);
+        brandSubRow.setOrientation(LinearLayout.HORIZONTAL);
+        brandSubRow.setGravity(Gravity.CENTER_VERTICAL);
+        brandSubRow.setPadding(0, dp(3), 0, 0);
+
+        TextView verChip = ui.text(this, verStr + " · Liquid Glass", 10.8f, ui.accent, true);
+        verChip.setPadding(dp(7.5f), dp(1.5f), dp(7.5f), dp(1.5f));
+        verChip.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
+        verChip.setOnClickListener(v -> {
             Ui.performClickHaptic(v);
             checkUpdate(true);
         });
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        vlp.topMargin = dp(6);
-        hero.addView(verPill, vlp);
-        root.addView(hero);
+        brandSubRow.addView(verChip);
 
-        // 1. 运行状态（紧凑分组卡片 + 彩色圆点胶囊状态标）
-        root.addView(ui.sectionTitle(this, "运行状态"));
-        LinearLayout statusCard = ui.groupCard(this);
-        sysuiStatus = addStatusRow(statusCard, "SystemUI", "放行星河岛投送权限 & 静默暂停中转", true);
-        flClashStatus = addStatusRow(statusCard, "FlClash", "前台通知实时网速监听", true);
-        islandStatus = addStatusRow(statusCard, "星河岛会话", "SDK 实时胶囊与卡片连接状态", true);
-        streamStatus = addStatusRow(statusCard, "星流宿主", IslandModule.ASTRAFLOW, false);
-        statusCard.setOnClickListener(v -> {
+        TextView subDesc = ui.text(this, "星河岛实时网速", 11.5f, ui.sub, false);
+        subDesc.setPadding(dp(6), 0, 0, 0);
+        subDesc.setSingleLine(true);
+        brandSubRow.addView(subDesc);
+
+        brandCol.addView(brandSubRow);
+        header.addView(brandCol, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        header.addView(ui.topIconButton(this, "设置",
+                Icons.gear(this, ui.topIconColor(), dp(20)),
+                v -> startActivity(new Intent(this, SettingsActivity.class))));
+        root.addView(header);
+
+        // 1. 主视觉：实时投送状态 + 对称双速率磨砂舱 + 2x2 双进程与宿主健康胶囊矩阵
+        LinearLayout heroCard = ui.card(this);
+
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.HORIZONTAL);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        heroLiveBadge = ui.text(this, "● 正在检测状态…", 11.8f, ui.sub, true);
+        heroLiveBadge.setSingleLine(true);
+        heroLiveBadge.setPadding(dp(10.5f), dp(4), dp(10.5f), dp(4));
+        heroTop.addView(heroLiveBadge);
+
+        heroTop.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        heroNodeTag = ui.text(this, "等待响应", 11.8f, ui.accent, true);
+        heroNodeTag.setSingleLine(true);
+        heroNodeTag.setEllipsize(TextUtils.TruncateAt.END);
+        heroNodeTag.setMaxWidth(dp(150));
+        heroNodeTag.setPadding(dp(10), dp(3.5f), dp(10), dp(3.5f));
+        heroNodeTag.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
+        heroTop.addView(heroNodeTag);
+        heroCard.addView(heroTop, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(13)));
+
+        // 双舱对称上下行实时网速
+        LinearLayout speedRow = new LinearLayout(this);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout upPod = buildSpeedPod("↑ 上传速率", true);
+        LinearLayout downPod = buildSpeedPod("↓ 下载速率", false);
+        speedRow.addView(upPod, Ui.half(this, true));
+        speedRow.addView(downPod, Ui.half(this, false));
+        heroCard.addView(speedRow, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(10)));
+
+        // 2x2 双进程与宿主健康胶囊矩阵（轻点刷新）
+        LinearLayout matrixWrap = new LinearLayout(this);
+        matrixWrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout mRow1 = new LinearLayout(this);
+        mRow1.setOrientation(LinearLayout.HORIZONTAL);
+        sysuiStatus = buildHealthChip(mRow1, "SystemUI", true);
+        flClashStatus = buildHealthChip(mRow1, "FlClash", false);
+        matrixWrap.addView(mRow1, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(7)));
+
+        LinearLayout mRow2 = new LinearLayout(this);
+        mRow2.setOrientation(LinearLayout.HORIZONTAL);
+        islandStatus = buildHealthChip(mRow2, "星河岛会话", true);
+        streamStatus = buildHealthChip(mRow2, "星流宿主", false);
+        matrixWrap.addView(mRow2);
+
+        matrixWrap.setOnClickListener(v -> {
             Ui.performTickHaptic(v);
             refreshStatusNow();
-            Toast.makeText(this, "已重新检测运行状态", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已刷新双进程与星河岛状态", Toast.LENGTH_SHORT).show();
         });
+        heroCard.addView(matrixWrap);
+
+        hintTv = ui.text(this, "", 11.8f, ui.sub, false);
+        hintTv.setPadding(dp(2), dp(9), dp(2), 0);
+        hintTv.setLineSpacing(0, 1.22f);
+        hintTv.setVisibility(View.GONE);
+        heroCard.addView(hintTv);
+
         refreshStreamVersion();
-        root.addView(statusCard);
+        root.addView(heroCard);
 
-        // 2. 当前网速（等宽数字防抖动）
-        LinearLayout speedCard = ui.card(this);
-        speedTitle = ui.text(this, "当前网速", 12.5f, ui.sub, true);
-        speedCard.addView(speedTitle);
-        speedLine = ui.text(this, "—", 20.5f, ui.text, true);
-        if (Build.VERSION.SDK_INT >= 21) {
-            speedLine.setFontFeatureSettings("tnum");
-        }
-        speedLine.setPadding(0, dp(4), 0, 0);
-        speedCard.addView(speedLine);
-        hint = ui.text(this, "正在查询 SystemUI 与 FlClash 运行状态…", 12f, ui.sub, false);
-        hint.setPadding(0, dp(5), 0, 0);
-        hint.setLineSpacing(0, 1.18f);
-        speedCard.addView(hint);
-        root.addView(speedCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(10), 0));
-
-        // 3. 设备信息（与 v41 设置页统一的左标题右数值紧凑单行分组卡片）
-        root.addView(ui.sectionTitle(this, "设备信息"));
-        LinearLayout deviceCard = ui.groupCard(this);
-        addCompactInfoRow(deviceCard, "设备型号", Build.MANUFACTURER + " " + Build.MODEL, true);
-        addCompactInfoRow(deviceCard, "Android 版本", Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）", true);
-        addCompactInfoRow(deviceCard, "系统版本号", Build.DISPLAY, true);
-        addCompactInfoRow(deviceCard, "模块版本", verStr, false);
-        root.addView(deviceCard);
-
-        // 4. 使用说明
-        root.addView(ui.sectionTitle(this, "使用说明"));
-        LinearLayout helpCard = ui.card(this);
-        TextView helpTv = ui.text(this,
-                "1. 在 LSPosed 中启用本模块，作用域勾选「系统界面」与「FlClash」。\n"
-                        + "2. 安装或更新模块后，点左上角重启图标一键重启系统界面与 FlClash。\n"
-                        + "3. 点右上角「设置」可切换卡片样式、5 款图标、50.00% 整卡居中位置及主题外观，即时生效。\n"
-                        + "4. 展开星河岛大卡片可直接点「暂停」后台静默关闭代理。",
-                13.5f, ui.text, false);
-        helpTv.setLineSpacing(0, 1.26f);
-        helpCard.addView(helpTv);
-        root.addView(helpCard);
-
-        // 5. 底部紧凑双栏快捷操作栏
+        // 2. 快捷操作：2x2 Bento 液态玻璃快捷磁贴（抬手即达）
+        root.addView(ui.sectionTitle(this, "快捷操作"));
         boolean hasFlClash = Ui.versionOf(this, IslandModule.FLCLASH) != null;
         boolean hasAstra = Ui.versionOf(this, IslandModule.ASTRAFLOW) != null;
-        if (hasFlClash && hasAstra) {
-            LinearLayout dualRow = new LinearLayout(this);
-            dualRow.setOrientation(LinearLayout.HORIZONTAL);
-            dualRow.addView(ui.primaryButton(this, "打开 FlClash", v -> openApp(IslandModule.FLCLASH)),
-                    Ui.half(this, true));
-            dualRow.addView(ui.primaryButton(this, "打开星流", v -> openApp(IslandModule.ASTRAFLOW)),
-                    Ui.half(this, false));
-            root.addView(dualRow, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(16), 0));
 
-            root.addView(ui.primaryButton(this, "检查更新", v -> checkUpdate(true)),
-                    Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT, dp(10), 0));
-        } else if (hasFlClash || hasAstra) {
-            final String targetPkg = hasFlClash ? IslandModule.FLCLASH : IslandModule.ASTRAFLOW;
-            final String targetLabel = hasFlClash ? "打开 FlClash" : "打开星流";
-            LinearLayout dualRow = new LinearLayout(this);
-            dualRow.setOrientation(LinearLayout.HORIZONTAL);
-            dualRow.addView(ui.primaryButton(this, targetLabel, v -> openApp(targetPkg)),
-                    Ui.half(this, true));
-            dualRow.addView(ui.primaryButton(this, "检查更新", v -> checkUpdate(true)),
-                    Ui.half(this, false));
-            root.addView(dualRow, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(16), 0));
-        } else {
-            root.addView(ui.primaryButton(this, "检查更新", v -> checkUpdate(true)),
-                    Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT, dp(16), 0));
-        }
-        return scroll;
+        LinearLayout bentoRow1 = new LinearLayout(this);
+        bentoRow1.setOrientation(LinearLayout.HORIZONTAL);
+        bentoRow1.addView(buildBentoActionTile(
+                Icons.flash(this, ui.accent, dp(19)),
+                "打开 FlClash",
+                hasFlClash ? "切换节点与代理" : "设备未安装",
+                null,
+                v -> openAppOrToast(IslandModule.FLCLASH, "FlClash")),
+                Ui.half(this, true));
+        bentoRow1.addView(buildBentoActionTile(
+                Icons.compassOrb(this, ui.accent, dp(19)),
+                "打开星流",
+                hasAstra ? "管理星河岛宿主" : "设备未安装",
+                null,
+                v -> openAppOrToast(IslandModule.ASTRAFLOW, "星流")),
+                Ui.half(this, false));
+        root.addView(bentoRow1, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(9)));
+
+        LinearLayout bentoRow2 = new LinearLayout(this);
+        bentoRow2.setOrientation(LinearLayout.HORIZONTAL);
+        bentoRow2.addView(buildBentoActionTile(
+                Icons.restart(this, ui.accent, dp(19)),
+                "快捷重启",
+                "重载双进程作用域",
+                null,
+                v -> showRestartDialog()),
+                Ui.half(this, true));
+
+        TextView updSubHolder = ui.text(this, "云端版本与校验", 11f, ui.sub, false);
+        updateTileSub = updSubHolder;
+        bentoRow2.addView(buildBentoActionTile(
+                Icons.downloadArrow(this, ui.accent, dp(19)),
+                "检查更新",
+                null,
+                updSubHolder,
+                v -> checkUpdate(true)),
+                Ui.half(this, false));
+        root.addView(bentoRow2);
+
+        // 3. 环境与指南：清爽可折叠磨砂胶囊抽屉（主页仅保留本机环境与快速上手指南）
+        root.addView(ui.sectionTitle(this, "环境与指南"));
+        LinearLayout envGuideCard = ui.groupCard(this);
+
+        String shortEnvSummary = Build.MODEL + " · Android " + Build.VERSION.RELEASE;
+        LinearLayout envBody = new LinearLayout(this);
+        envBody.setOrientation(LinearLayout.VERTICAL);
+        envBody.setPadding(dp(1), dp(2), dp(1), dp(12));
+
+        LinearLayout envGrid1 = new LinearLayout(this);
+        envGrid1.setOrientation(LinearLayout.HORIZONTAL);
+        envGrid1.addView(buildEnvPill("机型：" + compactModelName()), Ui.equalCol(this, true));
+        envGrid1.addView(buildEnvPill("系统：Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"),
+                Ui.equalCol(this, false));
+        envBody.addView(envGrid1, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(6)));
+
+        LinearLayout envGrid2 = new LinearLayout(this);
+        envGrid2.setOrientation(LinearLayout.HORIZONTAL);
+        envGrid2.addView(buildEnvPill("固件：" + compactDisplayRom()), Ui.equalCol(this, true));
+        envGrid2.addView(buildEnvPill("框架：LSPosed API 102"), Ui.equalCol(this, false));
+        envBody.addView(envGrid2);
+
+        addCollapsibleDrawer(envGuideCard, "本机环境", shortEnvSummary, envBody, false, envDrawerOpen,
+                open -> envDrawerOpen = open);
+        envGuideCard.addView(ui.dividerView(this));
+
+        LinearLayout guideBody = new LinearLayout(this);
+        guideBody.setOrientation(LinearLayout.VERTICAL);
+        guideBody.setPadding(dp(2), dp(2), dp(2), dp(13));
+        TextView guideTv = ui.text(this,
+                "1. 在 LSPosed 启用本模块，勾选「系统界面」与「FlClash」作用域。\n"
+                        + "2. 首次激活或更新后，点上方「快捷重启」一键重载双进程。\n"
+                        + "3. 点右上角齿轮进入设置，即可实时切换图标、卡片排版与极光棱镜主题。",
+                12.6f, ui.sub, false);
+        guideTv.setLineSpacing(0, 1.38f);
+        guideBody.addView(guideTv);
+
+        addCollapsibleDrawer(envGuideCard, "快速上手指南", "点击展开", guideBody, true, guideDrawerOpen,
+                open -> guideDrawerOpen = open);
+        root.addView(envGuideCard);
+
+        return ui.wrapWithAmbientStage(this, scroll);
     }
 
-    private Bitmap roundBitmap(Bitmap src, int size) {
+    private interface BoolObserver {
+        void onToggle(boolean open);
+    }
+
+    private LinearLayout buildSpeedPod(String label, boolean isUpload) {
+        LinearLayout pod = new LinearLayout(this);
+        pod.setOrientation(LinearLayout.VERTICAL);
+        int pH = dp(13);
+        int pV = dp(12);
+        pod.setPadding(pH, pV, pH, pV);
+        pod.setBackground(ui.podBg(this, ui.coui ? 12 : 18));
+
+        TextView lb = ui.text(this, label, 11.5f, ui.sub, true);
+        lb.setSingleLine(true);
+        pod.addView(lb);
+
+        TextView val = ui.text(this, "—", 20.5f, ui.text, true);
+        val.setSingleLine(true);
+        val.setEllipsize(TextUtils.TruncateAt.END);
+        if (Build.VERSION.SDK_INT >= 21) {
+            val.setFontFeatureSettings("tnum");
+        }
+        val.setPadding(0, dp(4), 0, 0);
+        pod.addView(val);
+
+        if (isUpload) {
+            upSpeedVal = val;
+        } else {
+            downSpeedVal = val;
+        }
+        return pod;
+    }
+
+    private TextView buildHealthChip(LinearLayout parentRow, String name, boolean rightGap) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(11), dp(8.5f), dp(10.5f), dp(8.5f));
+        chip.setBackground(ui.podBg(this, ui.coui ? 11 : 14));
+
+        TextView nameTv = ui.text(this, name, 12.2f, ui.text, true);
+        nameTv.setSingleLine(true);
+        chip.addView(nameTv, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView stateTv = ui.text(this, "● 检测中", 11.2f, ui.sub, true);
+        stateTv.setSingleLine(true);
+        chip.addView(stateTv);
+
+        parentRow.addView(chip, Ui.equalCol(this, rightGap));
+        return stateTv;
+    }
+
+    private View buildBentoActionTile(Drawable iconDrawable, String titleStr,
+                                      String subStr, TextView customSubTv,
+                                      View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        int pH = dp(13.5f);
+        int pV = dp(13.5f);
+        tile.setPadding(pH, pV, pH, pV);
+        tile.setBackground(ui.cardBg(this));
+
+        ImageView iconBox = new ImageView(this);
+        iconBox.setImageDrawable(iconDrawable);
+        iconBox.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int boxSize = dp(38);
+        int boxPad = dp(9.5f);
+        iconBox.setPadding(boxPad, boxPad, boxPad, boxPad);
+        iconBox.setBackground(ui.roundRing(ui.accentSoft, dp(ui.coui ? 10 : 13),
+                Math.max(1, dp(0.8f)), ui.accentBorder));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(boxSize, boxSize);
+        ilp.rightMargin = dp(10.5f);
+        tile.addView(iconBox, ilp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        TextView t1 = ui.text(this, titleStr, 14.2f, ui.text, true);
+        t1.setSingleLine(true);
+        t1.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(t1);
+
+        TextView t2 = customSubTv != null ? customSubTv : ui.text(this, subStr == null ? "" : subStr, 11f, ui.sub, false);
+        t2.setSingleLine(true);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        t2.setPadding(0, dp(2), 0, 0);
+        col.addView(t2);
+
+        tile.addView(col, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        tile.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
+            if (click != null) click.onClick(v);
+        });
+        return tile;
+    }
+
+    private TextView buildEnvPill(String text) {
+        TextView tv = ui.text(this, text, 11.4f, ui.text, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setPadding(dp(10), dp(6.5f), dp(10), dp(6.5f));
+        tv.setBackground(ui.podBg(this, 10.5f));
+        return tv;
+    }
+
+    private void addCollapsibleDrawer(LinearLayout parent, String title, final String rightSummary,
+                                      final View bodyView, final boolean dynamicExpandText,
+                                      boolean initialOpen, final BoolObserver observer) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(2), dp(13), dp(2), dp(13));
+
+        TextView titleTv = ui.text(this, title, 14.6f, ui.text, true);
+        header.addView(titleTv);
+
+        String initRight = (dynamicExpandText && initialOpen) ? "点击收起" : rightSummary;
+        final TextView rightTv = ui.text(this, initRight, 12.2f, ui.sub, false);
+        rightTv.setSingleLine(true);
+        rightTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        rightTv.setGravity(Gravity.END);
+        rightTv.setPadding(dp(10), 0, dp(4), 0);
+        header.addView(rightTv, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final ImageView chev = new ImageView(this);
+        int chevPx = dp(15);
+        chev.setImageDrawable(Icons.chevronDown(this, ui.sub, chevPx));
+        chev.setRotation(initialOpen ? 180f : 0f);
+        header.addView(chev, new LinearLayout.LayoutParams(chevPx, chevPx));
+
+        bodyView.setVisibility(initialOpen ? View.VISIBLE : View.GONE);
+        header.setOnClickListener(v -> {
+            Ui.performTickHaptic(v);
+            boolean open = bodyView.getVisibility() != View.VISIBLE;
+            bodyView.setVisibility(open ? View.VISIBLE : View.GONE);
+            if (observer != null) observer.onToggle(open);
+            chev.animate()
+                    .rotation(open ? 180f : 0f)
+                    .setDuration(180L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            if (dynamicExpandText) {
+                rightTv.setText(open ? "点击收起" : rightSummary);
+            }
+        });
+
+        parent.addView(header);
+        parent.addView(bodyView);
+    }
+
+    private static String compactModelName() {
+        String mfr = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String mdl = Build.MODEL == null ? "Android" : Build.MODEL.trim();
+        if (mdl.toLowerCase().startsWith(mfr.toLowerCase())) {
+            return mdl;
+        }
+        return (mfr + " " + mdl).trim();
+    }
+
+    private static String compactDisplayRom() {
+        String disp = Build.DISPLAY == null ? "" : Build.DISPLAY.trim();
+        if (disp.isEmpty()) return "Android " + Build.VERSION.RELEASE;
+        return disp.length() > 22 ? disp.substring(0, 22) : disp;
+    }
+
+    private Bitmap roundedRectBitmap(Bitmap src, int size, float radiusPx) {
         if (src == null || size <= 0) return null;
         try {
             Bitmap scaled = Bitmap.createScaledBitmap(src, size, size, true);
             Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(out);
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            float r = size / 2f;
-            canvas.drawCircle(r, r, r, paint);
+            RectF rect = new RectF(0f, 0f, size, size);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, paint);
             paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
             canvas.drawBitmap(scaled, 0, 0, paint);
             if (scaled != src) scaled.recycle();
@@ -546,85 +946,59 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView addStatusRow(LinearLayout parent, String name, String desc, boolean divider) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), dp(11.5f), dp(2), dp(11.5f));
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.setLayoutParams(new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        left.addView(ui.text(this, name, 15.8f, ui.text, true));
-        TextView d = ui.text(this, desc, 11.8f, ui.sub, false);
-        d.setPadding(0, dp(2), dp(8), 0);
-        d.setSingleLine(true);
-        d.setEllipsize(TextUtils.TruncateAt.END);
-        left.addView(d);
-        row.addView(left);
-
-        TextView statusBadge = ui.text(this, "", 12f, ui.sub, true);
-        statusBadge.setSingleLine(true);
-        statusBadge.setGravity(Gravity.CENTER);
-        statusBadge.setPadding(dp(9.5f), dp(4), dp(9.5f), dp(4));
-        row.addView(statusBadge);
-
-        parent.addView(row);
-        if (divider) {
-            parent.addView(ui.dividerView(this));
-        }
-        return statusBadge;
-    }
-
-    private void addCompactInfoRow(LinearLayout parent, String label, String value, boolean divider) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(2), dp(13.5f), dp(2), dp(13.5f));
-
-        TextView l = ui.text(this, label, 15.5f, ui.text, false);
-        row.addView(l);
-
-        TextView v = ui.text(this, value == null ? "—" : value, 14.2f, ui.sub, false);
-        v.setSingleLine(true);
-        v.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        v.setGravity(Gravity.END);
-        v.setPadding(dp(14), 0, 0, 0);
-        row.addView(v, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        parent.addView(row);
-        if (divider) {
-            parent.addView(ui.dividerView(this));
-        }
-    }
-
-    private void setStatus(TextView tv, String label, int stateKind) {
-        if (tv == null) return;
+    private void setHeroLiveBadge(String label, int stateKind) {
+        if (heroLiveBadge == null) return;
         int fg;
         int bg;
         int border;
         if (stateKind == STATE_OK) {
-            fg = ui.dark ? 0xFF34D399 : 0xFF1E8E50;
-            bg = ui.dark ? 0x2634D399 : 0x182E9E5B;
-            border = ui.dark ? 0x4434D399 : 0x302E9E5B;
+            fg = ui.dark ? 0xFF4ADE80 : 0xFF15803D;
+            bg = ui.dark ? 0x2E34D399 : 0x2622C55E;
+            border = ui.dark ? 0x5834D399 : 0x4D22C55E;
         } else if (stateKind == STATE_WARN) {
-            fg = ui.dark ? 0xFFFBBF24 : 0xFFC87600;
-            bg = ui.dark ? 0x26FBBF24 : 0x18E08A00;
-            border = ui.dark ? 0x44FBBF24 : 0x30E08A00;
+            fg = ui.dark ? 0xFFFBBF24 : 0xFFB45309;
+            bg = ui.dark ? 0x2CFBBF24 : 0x22F59E0B;
+            border = ui.dark ? 0x52FBBF24 : 0x48F59E0B;
         } else if (stateKind == STATE_ERR) {
-            fg = ui.dark ? 0xFFF87171 : 0xFFD93025;
-            bg = ui.dark ? 0x26F87171 : 0x16D93025;
-            border = ui.dark ? 0x44F87171 : 0x2ED93025;
+            fg = ui.dark ? 0xFFF87171 : 0xFFDC2626;
+            bg = ui.dark ? 0x2CF87171 : 0x20EF4444;
+            border = ui.dark ? 0x52F87171 : 0x45EF4444;
         } else {
             fg = ui.sub;
             bg = ui.chip;
-            border = ui.dark ? 0x1EFFFFFF : 0x10000000;
+            border = ui.dark ? 0x22FFFFFF : 0x18131624;
+        }
+        heroLiveBadge.setText("● " + label);
+        heroLiveBadge.setTextColor(fg);
+        heroLiveBadge.setBackground(ui.roundRing(bg, dp(99), Math.max(1, dp(0.8f)), border));
+    }
+
+    private void setMatrixState(TextView tv, String label, int stateKind) {
+        if (tv == null) return;
+        int fg;
+        if (stateKind == STATE_OK) {
+            fg = ui.dark ? 0xFF4ADE80 : 0xFF16A34A;
+        } else if (stateKind == STATE_WARN) {
+            fg = ui.dark ? 0xFFFBBF24 : 0xFFD97706;
+        } else if (stateKind == STATE_ERR) {
+            fg = ui.dark ? 0xFFF87171 : 0xFFDC2626;
+        } else {
+            fg = ui.sub;
         }
         tv.setText("● " + label);
         tv.setTextColor(fg);
-        tv.setBackground(ui.roundRing(bg, dp(12), Math.max(1, dp(0.7f)), border));
+    }
+
+    private void openAppOrToast(String pkg, String appLabel) {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                startActivity(launch);
+            } else {
+                Toast.makeText(this, "当前设备未安装 " + appLabel, Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void openApp(String pkg) {
