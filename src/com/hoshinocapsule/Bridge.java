@@ -884,6 +884,19 @@ final class Bridge {
         return compactTileRate(clean) + "/s";
     }
 
+    /** 按 Unicode 码点安全裁剪双栏大字卡中央节点名称，避免挤占左右速率空间或切碎 Emoji。 */
+    static String compactMirrorCenterTitle(String raw) {
+        if (raw == null) return "FlClash";
+        String clean = raw.trim();
+        if (clean.isEmpty()) return "FlClash";
+        int cpCount = clean.codePointCount(0, clean.length());
+        if (cpCount <= 8) {
+            return clean;
+        }
+        int endIdx = clean.offsetByCodePoints(0, 7);
+        return clean.substring(0, endIdx) + "…";
+    }
+
     private static void refreshOpenIntent() {
         Context ctx = appCtx;
         if (ctx == null) return;
@@ -1237,14 +1250,19 @@ final class Bridge {
             IslandImage cardImg = isMirror ? null : resolveCardImage(dIcon, accent);
             IslandCard builtCard;
             if (isMirror) {
+                // 星流宿主 MIRROR 模板在设置 centerText 时隐藏 score 字段，并将 leftName / centerText / rightName
+                // 渲染为左中右三列大号高亮白字主行，下方对应渲染 leftNote / detail / rightNote 副行
                 boolean showSysNotes = !"both".equals(dMetrics);
-                String leftNote = showSysNotes ? trim("CPU " + cpuTileVal, 32) : null;
-                String rightNote = showSysNotes ? trim("内存 " + memTileVal, 32) : null;
-                MirrorSide leftSide = new MirrorSide("↑ 上传", trim(upTileVal, 32), null, leftNote);
-                MirrorSide rightSide = new MirrorSide("↓ 下载", trim(downTileVal, 32), null, rightNote);
+                String leftMain = trim("↑ " + upTileVal, 32);
+                String rightMain = trim("↓ " + downTileVal, 32);
+                String leftNote = showSysNotes ? trim("CPU " + cpuTileVal, 32) : "上传速率";
+                String rightNote = showSysNotes ? trim("内存 " + memTileVal, 32) : "下载速率";
+                MirrorSide leftSide = new MirrorSide(leftMain, null, null, leftNote);
+                MirrorSide rightSide = new MirrorSide(rightMain, null, null, rightNote);
                 String cleanTitle = title.trim().isEmpty() ? "FlClash" : trim(title.trim(), 128);
+                String centerNode = trim(compactMirrorCenterTitle(cleanTitle), 32);
                 MirrorCard.Builder mc = new MirrorCard.Builder(cleanTitle, leftSide, rightSide)
-                        .setCenterText("⇅");
+                        .setCenterText(centerNode);
                 if (!rawUptime.trim().isEmpty()) {
                     mc.setDetail(trim(rawUptime.trim(), 128));
                 }

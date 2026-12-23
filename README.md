@@ -1,6 +1,6 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v48-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v49-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero%20(纯净无统计)-2E9E5B?style=flat-square)](#隐私与联网说明)
@@ -32,7 +32,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-48.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-49.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -65,11 +65,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-48.apk
+# 编译产物：HoshiNoCapsule-49.apk
 ```
 
 ## 近期更新日志
 
+- **v49**：修复「双栏大字卡（`MirrorCard`）」在星流宿主设置中间文字时隐藏比分槽位导致不显示网速的问题，左中右三列大号高亮白字现分别直显实时上传速率、当前节点名称与实时下载速率（下方副行展示 CPU/内存或速率标签与运行时长），并与设置页预览台 1:1 同步。
 - **v48**：新增 **「双栏大字卡（`MirrorCard`）」** 第三种展开卡片样式（左右对称高亮白字展示实时上下行速率，彻底解决白天浅色模式下数值偏暗问题）；双速率胶囊新增 **「挖孔对称居中 / 紧凑贴边」** 右侧对齐切换并同步预览台字距；从首页进入设置页第 0 帧直显真实节点与网速零闪烁；新增省电模式极光背景自动静止、云更新 `Accept-Encoding: identity` 精确百分比与 3 次断流自动重试，以及 `NotificationManager.notify` 通知刷新前瞻兼容。
 - **v47**：设置页置顶「预览台」升级为恒定画幅顶部居中可互动弹性舞台（支持点胶囊柔顺缓动展开与收起、点暂停演示原生 `Outro` 退场动效，并实时同步 FlClash 当前真实节点名称与上下行网速）；新增 **「花火狐面」**、**「幻星团子」** 两款二次元风矢量徽章，精简移除原「极光双流」图标。
 - **v45**：点击水平位置「重置」新增极光液态玻璃二次确认弹窗（取消 / 重置），同时将「重置」胶囊移至左侧标题旁、取消百分比读数单击重置并升级右侧独立宽间距 `‹ / ›` 磨砂胶囊按键，彻底杜绝误触。

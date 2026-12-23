@@ -52,6 +52,8 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v49", "修复双栏大字卡实时网速与节点直显",
+                    "修复星流宿主 MirrorCard 模板因中间文字覆盖比分槽位导致双栏大字卡不显示实时网速的问题：现左中右三列大号亮白主字分别直显「↑ 上传速率」「当前节点名称」「↓ 下载速率」，下方副行同步展示「CPU / 内存」（或上传/下载标签）与运行时长，并 1:1 对齐设置页预览台。"},
             {"v48", "双栏大字卡 & 紧凑贴边胶囊 & 零闪烁直显",
                     "新增「双栏大字卡」高亮展开卡片样式（原生 MirrorCard 左右大号白字呈现实时上下行速率，解决白天浅色模式下数值偏暗问题）；双速率胶囊新增「挖孔对称居中 / 紧凑贴边」右侧对齐切换并同步预览台细空白字距；从首页进入设置页第 0 帧直显真实节点零闪烁；新增省电模式极光底幕自动静止、云更新精确百分比与 3 次断流自动重试及 notify 通知刷新兼容。"},
             {"v47", "互动星河岛预览台 & 狐面/团子徽章",
@@ -1383,80 +1385,68 @@ public class SettingsActivity extends Activity {
         stageExpBox.addView(stageDashTilesBox, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(10.5f), 0));
 
-        // 双栏大字卡（MirrorCard）1:1 预览容器：左右对称高亮白字主速率 + 居中节点与运行时长
+        // 双栏大字卡（MirrorCard）1:1 真机还原预览容器：左中右三列无框通透高亮白字（↑速率 | 节点 | ↓速率）+ 底部副行
         stageMirrorBox = new LinearLayout(this);
         stageMirrorBox.setOrientation(LinearLayout.VERTICAL);
-        stageMirrorBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        stageMirrorBox.setGravity(Gravity.CENTER);
+        stageMirrorBox.setPadding(dp(2), dp(14), dp(2), dp(14));
         stageMirrorBox.setVisibility(View.GONE);
-
-        stageMirrorTitleView = ui.text(this, "香港节点", 13.8f, 0xFFFFFFFF, true);
-        stageMirrorTitleView.setSingleLine(true);
-        stageMirrorTitleView.setEllipsize(TextUtils.TruncateAt.END);
-        stageMirrorTitleView.setGravity(Gravity.CENTER);
-        stageMirrorBox.addView(stageMirrorTitleView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout mirrorCols = new LinearLayout(this);
         mirrorCols.setOrientation(LinearLayout.HORIZONTAL);
         mirrorCols.setGravity(Gravity.CENTER_VERTICAL);
-        mirrorCols.setPadding(0, dp(7), 0, dp(6));
 
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
         leftCol.setGravity(Gravity.CENTER);
-        leftCol.setPadding(dp(8), dp(6), dp(8), dp(6));
-        leftCol.setBackground(ui.roundRing(0x16FFFFFF, dp(14), Math.max(1, dp(0.7f)), 0x12FFFFFF));
-        TextView leftNameTv = ui.text(this, "↑ 上传", 10.6f, 0xB3E2E8F5, false);
-        leftNameTv.setSingleLine(true);
-        leftCol.addView(leftNameTv);
-        stageMirrorUpScoreView = ui.text(this, "24.6KB/s", 17.5f, 0xFFFFFFFF, true);
+        stageMirrorUpScoreView = ui.text(this, "↑ 24.6KB/s", 15.2f, 0xFFFFFFFF, true);
         stageMirrorUpScoreView.setSingleLine(true);
         if (Build.VERSION.SDK_INT >= 21) {
             stageMirrorUpScoreView.setFontFeatureSettings("tnum");
         }
-        stageMirrorUpScoreView.setPadding(0, dp(2), 0, 0);
         leftCol.addView(stageMirrorUpScoreView);
-        stageMirrorLeftNoteView = ui.text(this, "CPU 1.2%", 10.0f, 0x9AE2E8F5, false);
+        stageMirrorLeftNoteView = ui.text(this, "CPU 1.2%", 11.2f, 0xA8E2E8F5, false);
         stageMirrorLeftNoteView.setSingleLine(true);
-        stageMirrorLeftNoteView.setPadding(0, dp(1.5f), 0, 0);
+        stageMirrorLeftNoteView.setPadding(0, dp(4), 0, 0);
         leftCol.addView(stageMirrorLeftNoteView);
         mirrorCols.addView(leftCol, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        stageMirrorCenterGlyphView = ui.text(this, "⇅", 13.5f, islandAccent, true);
-        stageMirrorCenterGlyphView.setPadding(dp(8), 0, dp(8), 0);
-        mirrorCols.addView(stageMirrorCenterGlyphView);
+        LinearLayout centerCol = new LinearLayout(this);
+        centerCol.setOrientation(LinearLayout.VERTICAL);
+        centerCol.setGravity(Gravity.CENTER);
+        centerCol.setPadding(dp(6), 0, dp(6), 0);
+        stageMirrorTitleView = ui.text(this, "香港节点", 15.8f, 0xFFFFFFFF, true);
+        stageMirrorTitleView.setSingleLine(true);
+        stageMirrorTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        stageMirrorTitleView.setGravity(Gravity.CENTER);
+        centerCol.addView(stageMirrorTitleView);
+        stageMirrorDetailView = ui.text(this, "运行中 · 15 分钟", 11.2f, 0xBCE2E8F5, false);
+        stageMirrorDetailView.setSingleLine(true);
+        stageMirrorDetailView.setEllipsize(TextUtils.TruncateAt.END);
+        stageMirrorDetailView.setGravity(Gravity.CENTER);
+        stageMirrorDetailView.setPadding(0, dp(4), 0, 0);
+        centerCol.addView(stageMirrorDetailView);
+        mirrorCols.addView(centerCol, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.12f));
 
         LinearLayout rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
         rightCol.setGravity(Gravity.CENTER);
-        rightCol.setPadding(dp(8), dp(6), dp(8), dp(6));
-        rightCol.setBackground(ui.roundRing(0x16FFFFFF, dp(14), Math.max(1, dp(0.7f)), 0x12FFFFFF));
-        TextView rightNameTv = ui.text(this, "↓ 下载", 10.6f, 0xB3E2E8F5, false);
-        rightNameTv.setSingleLine(true);
-        rightCol.addView(rightNameTv);
-        stageMirrorDownScoreView = ui.text(this, "3.8MB/s", 17.5f, 0xFFFFFFFF, true);
+        stageMirrorDownScoreView = ui.text(this, "↓ 3.8MB/s", 15.2f, 0xFFFFFFFF, true);
         stageMirrorDownScoreView.setSingleLine(true);
         if (Build.VERSION.SDK_INT >= 21) {
             stageMirrorDownScoreView.setFontFeatureSettings("tnum");
         }
-        stageMirrorDownScoreView.setPadding(0, dp(2), 0, 0);
         rightCol.addView(stageMirrorDownScoreView);
-        stageMirrorRightNoteView = ui.text(this, "内存 68MB", 10.0f, 0x9AE2E8F5, false);
+        stageMirrorRightNoteView = ui.text(this, "内存 68MB", 11.2f, 0xA8E2E8F5, false);
         stageMirrorRightNoteView.setSingleLine(true);
-        stageMirrorRightNoteView.setPadding(0, dp(1.5f), 0, 0);
+        stageMirrorRightNoteView.setPadding(0, dp(4), 0, 0);
         rightCol.addView(stageMirrorRightNoteView);
         mirrorCols.addView(rightCol, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         stageMirrorBox.addView(mirrorCols, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        stageMirrorDetailView = ui.text(this, "运行中 · 15 分钟", 11.0f, 0xA8E2E8F5, false);
-        stageMirrorDetailView.setSingleLine(true);
-        stageMirrorDetailView.setEllipsize(TextUtils.TruncateAt.END);
-        stageMirrorDetailView.setGravity(Gravity.CENTER);
-        stageMirrorBox.addView(stageMirrorDetailView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         stageExpBox.addView(stageMirrorBox, new LinearLayout.LayoutParams(
@@ -2054,18 +2044,18 @@ public class SettingsActivity extends Activity {
             stageDashTilesBox.setVisibility(View.GONE);
             if (stageMirrorBox != null) {
                 stageMirrorBox.setVisibility(View.VISIBLE);
-                stageMirrorTitleView.setText(activeTitle);
-                stageMirrorUpScoreView.setText(Bridge.mirrorScoreRate(upRaw));
-                stageMirrorDownScoreView.setText(Bridge.mirrorScoreRate(downRaw));
-                if (stageMirrorCenterGlyphView != null) {
-                    stageMirrorCenterGlyphView.setTextColor(islandAccent);
-                }
+                stageMirrorTitleView.setText(Bridge.compactMirrorCenterTitle(activeTitle));
+                stageMirrorUpScoreView.setText("↑ " + Bridge.mirrorScoreRate(upRaw));
+                stageMirrorDownScoreView.setText("↓ " + Bridge.mirrorScoreRate(downRaw));
                 boolean showSysNotes = !"both".equals(Ui.getDashboardMetrics(this));
-                stageMirrorLeftNoteView.setVisibility(showSysNotes ? View.VISIBLE : View.GONE);
-                stageMirrorRightNoteView.setVisibility(showSysNotes ? View.VISIBLE : View.GONE);
+                stageMirrorLeftNoteView.setVisibility(View.VISIBLE);
+                stageMirrorRightNoteView.setVisibility(View.VISIBLE);
                 if (showSysNotes) {
                     stageMirrorLeftNoteView.setText("CPU " + cpuVal);
                     stageMirrorRightNoteView.setText("内存 " + memVal);
+                } else {
+                    stageMirrorLeftNoteView.setText("上传速率");
+                    stageMirrorRightNoteView.setText("下载速率");
                 }
                 stageMirrorDetailView.setText(dashSubText);
             }
