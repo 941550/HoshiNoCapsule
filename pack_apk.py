@@ -24,8 +24,6 @@ ATTR_RES = [
     ("icon", 0x01010002),
     ("name", 0x01010003),
     ("exported", 0x01010010),
-    ("authorities", 0x01010018),
-    ("grantUriPermissions", 0x0101001B),
     ("value", 0x01010024),
     ("minSdkVersion", 0x0101020C),
     ("versionCode", 0x0101021B),
@@ -155,12 +153,6 @@ def build_manifest_tree(ver_code, ver_name):
             str_attr("name", ".SettingsActivity"),
             bool_attr("exported", False),
         ]),
-        Node("provider", [
-            str_attr("name", ".ApkProvider"),
-            str_attr("authorities", "com.hoshinocapsule.files"),
-            bool_attr("exported", False),
-            bool_attr("grantUriPermissions", True),
-        ]),
         Node("meta-data", [
             str_attr("name", "xposedmodule"),
             bool_attr("value", True),
@@ -178,12 +170,6 @@ def build_manifest_tree(ver_code, ver_name):
         int_attr("minSdkVersion", 26),
         int_attr("targetSdkVersion", 36),
     ])
-    permission = Node("uses-permission", [
-        str_attr("name", "android.permission.INTERNET"),
-    ])
-    install_perm = Node("uses-permission", [
-        str_attr("name", "android.permission.REQUEST_INSTALL_PACKAGES"),
-    ])
     queries = Node("queries", [], [
         Node("package", [str_attr("name", "com.astraflow.tool")]),
         Node("package", [str_attr("name", "com.follow.clash")]),
@@ -192,7 +178,7 @@ def build_manifest_tree(ver_code, ver_name):
         int_attr("versionCode", ver_code),
         str_attr("versionName", ver_name),
         Attr("package", 0x03, None, raw="com.hoshinocapsule", ns=None),
-    ], [uses_sdk, permission, install_perm, queries, app])
+    ], [uses_sdk, queries, app])
     return manifest
 
 

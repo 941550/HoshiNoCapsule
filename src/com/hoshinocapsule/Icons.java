@@ -23,8 +23,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 图标与重工掐丝珐琅徽章加载库（v51）：
- * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb / downloadArrow）
+ * 图标与重工掐丝珐琅徽章加载库（v52）：
+ * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb）
  * - 星河岛胶囊与展开大卡片五款全透明异形镂空重工掐丝珐琅徽章（云鹤衔星 crane / 九尾星狐 fox / 沧溟云龙 loong / 琉璃灵蝶 butterfly / 金鸾流火 phoenix）
  *   支持模块本进程 AssetManager、LSPosed ClassLoader 资源流与模块 APK 路径 ZipFile 三重跨进程零失败解码缓存
  */
@@ -822,29 +822,4 @@ final class Icons {
         return new BitmapDrawable(c.getResources(), bmp);
     }
 
-    /** Bento 快捷磁贴：检查更新（云更新下箭头与底座图标）。 */
-    static BitmapDrawable downloadArrow(Context c, int color, int px) {
-        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(bmp);
-        float s = px / 24f;
-        Paint p = strokePaint(color, s);
-
-        Path tray = new Path();
-        tray.moveTo(3.5f * s, 15.0f * s);
-        tray.lineTo(3.5f * s, 18.5f * s);
-        tray.quadTo(3.5f * s, 20.5f * s, 5.5f * s, 20.5f * s);
-        tray.lineTo(18.5f * s, 20.5f * s);
-        tray.quadTo(20.5f * s, 20.5f * s, 20.5f * s, 18.5f * s);
-        tray.lineTo(20.5f * s, 15.0f * s);
-        cv.drawPath(tray, p);
-
-        Path arrow = new Path();
-        arrow.moveTo(12.0f * s, 3.5f * s);
-        arrow.lineTo(12.0f * s, 15.0f * s);
-        arrow.moveTo(7.4f * s, 10.4f * s);
-        arrow.lineTo(12.0f * s, 15.0f * s);
-        arrow.lineTo(16.6f * s, 10.4f * s);
-        cv.drawPath(arrow, p);
-        return new BitmapDrawable(c.getResources(), bmp);
-    }
 }

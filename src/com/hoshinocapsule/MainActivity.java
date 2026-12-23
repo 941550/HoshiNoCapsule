@@ -36,7 +36,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * 模块桌面首页（v44 全新 Bento 极光棱镜液态玻璃旗舰架构）：
  * - 紧凑品牌顶栏 + 统一主视觉实时双速率舱（高速 ≥ 1.0 MB/s 自动点亮主题色）与 2x2 核心健康胶囊矩阵
- * - 抬手即达 2x2 Bento 液态玻璃快捷操作磁贴（打开 FlClash / 打开星流 / 快捷重启 / 检查更新）
+ * - 抬手即达 Bento 液态玻璃快捷操作磁贴（打开 FlClash / 打开星流 / 快捷重启）
  * - 底部清爽可折叠磨砂胶囊抽屉（本机环境 2x2 磨砂标签 + 快速上手指南），从设置页改完外观返回时原地无缝换肤不回顶
  */
 public class MainActivity extends Activity {
@@ -50,7 +50,6 @@ public class MainActivity extends Activity {
     private static final int STATE_ERR = 3;
 
     private static final long HEARTBEAT_MS = 3500L;
-    private static final long ROOT_INSTALL_FALLBACK_TIMEOUT_MS = 20000L;
     private static Bitmap cachedRoundLauncherBmp;
     private static int cachedRoundLauncherPx = -1;
 
@@ -72,10 +71,8 @@ public class MainActivity extends Activity {
     private TextView islandStatus;
     private TextView streamStatus;
     private TextView hintTv;
-    private TextView updateTileSub;
 
     private Dialog activeDialog;
-    private Runnable rootInstallFallbackTask;
 
     private boolean gotFlClash;
     private boolean gotSysUi;
@@ -83,7 +80,6 @@ public class MainActivity extends Activity {
     private boolean freshSysUiReply;
     private boolean proxyActiveNow;
     private String lastIslandState;
-    private boolean updatePrompted = false;
     private boolean receiverRegistered = false;
     private boolean holdingLiveSub = false;
 
@@ -143,10 +139,6 @@ public class MainActivity extends Activity {
         if (restoredY > 0) {
             Ui.restoreScrollBeforeDraw(homeScroll, restoredY);
         }
-        if (savedInstanceState == null) {
-            UpdateChecker.cleanupInstalledCache(this, false);
-        }
-        handleJustUpdatedIntent(getIntent());
     }
 
     @Override
@@ -157,63 +149,6 @@ public class MainActivity extends Activity {
         }
         outState.putBoolean("home_env_open", envDrawerOpen);
         outState.putBoolean("home_guide_open", guideDrawerOpen);
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleJustUpdatedIntent(intent);
-    }
-
-    private void cancelRootInstallFallback() {
-        if (rootInstallFallbackTask != null) {
-            handler.removeCallbacks(rootInstallFallbackTask);
-            rootInstallFallbackTask = null;
-        }
-    }
-
-    private void fallbackToSystemInstaller(String reasonMsg) {
-        cancelRootInstallFallback();
-        if (!isAlive()) return;
-        dismissActiveDialog();
-        if (UpdateChecker.openSystemInstaller(getApplicationContext())) {
-            activeDialog = ui.showInfoDialog(this, "云更新",
-                    reasonMsg, "知道了", null);
-        } else {
-            activeDialog = ui.showInfoDialog(this, "云更新",
-                    "静默安装未完成，请手动覆盖安装新版 APK。", "知道了", null);
-        }
-    }
-
-    private void handleJustUpdatedIntent(Intent in) {
-        if (in == null) return;
-        if (in.getBooleanExtra("root_install_failed", false)) {
-            in.removeExtra("root_install_failed");
-            fallbackToSystemInstaller("Root 静默安装未能完成，已自动切换至系统安装器，请确认安装。");
-            return;
-        }
-        if (!in.getBooleanExtra("just_updated", false)) {
-            return;
-        }
-        cancelRootInstallFallback();
-        in.removeExtra("just_updated");
-        updatePrompted = true;
-        UpdateChecker.cleanupInstalledCache(this, true);
-        String curVer = Ui.versionOf(this, getPackageName());
-        final String vName = (curVer != null && !curVer.isEmpty()) ? curVer : IslandModule.VERSION_NAME;
-        handler.postDelayed(() -> {
-            if (!isAlive()) return;
-            dismissActiveDialog();
-            activeDialog = ui.showConfirmDialog(
-                    this,
-                    "更新已安装",
-                    "v" + vName + " 已静默覆盖安装完成，重启系统界面与 FlClash 后即可使新版生效。",
-                    null,
-                    "稍后重启",
-                    "立即重启生效",
-                    () -> runRootRestart(true, true));
-        }, 250L);
     }
 
     private void rebuildHomeInPlace() {
@@ -275,7 +210,6 @@ public class MainActivity extends Activity {
         refreshStatus(false);
         handler.removeCallbacks(heartbeatTask);
         handler.postDelayed(heartbeatTask, HEARTBEAT_MS);
-        checkUpdate(false);
     }
 
     @Override
@@ -392,86 +326,6 @@ public class MainActivity extends Activity {
     private boolean isAlive() {
         if (Build.VERSION.SDK_INT >= 17 && isDestroyed()) return false;
         return !isFinishing();
-    }
-
-    private void checkUpdate(boolean manual) {
-        UpdateChecker.check(this, info -> {
-            if (!isAlive()) return;
-            if (updateTileSub != null) {
-                if (info.hasUpdate && info.versionName != null) {
-                    updateTileSub.setText("发现新版 v" + info.versionName);
-                    updateTileSub.setTextColor(ui.accent);
-                } else if (info.message != null && info.message.contains("最新")) {
-                    updateTileSub.setText("当前已是最新版");
-                    updateTileSub.setTextColor(ui.sub);
-                }
-            }
-            if (info.hasUpdate && (!updatePrompted || manual)) {
-                updatePrompted = true;
-                dismissActiveDialog();
-                String notes = (info.notes != null && !info.notes.trim().isEmpty())
-                        ? info.notes.trim()
-                        : "包含性能优化与稳定性修复，建议立即升级。";
-                activeDialog = ui.showConfirmDialog(
-                        this,
-                        "发现新版本 v" + info.versionName,
-                        "下载后将自动校验 SHA-256 并覆盖安装",
-                        notes,
-                        "稍后",
-                        "下载并安装",
-                        () -> downloadUpdate(info));
-            } else if (manual) {
-                dismissActiveDialog();
-                activeDialog = ui.showInfoDialog(this, "检查更新", info.message, "知道了", null);
-            }
-        });
-    }
-
-    private void downloadUpdate(UpdateChecker.Result checkInfo) {
-        if (!isAlive()) return;
-        cancelRootInstallFallback();
-        dismissActiveDialog();
-        final UpdateChecker.DownloadHandle[] dlRef = new UpdateChecker.DownloadHandle[1];
-        final Ui.ProgressDialogHandle progHandle = ui.showDownloadProgressDialog(
-                this,
-                "正在更新 v" + checkInfo.versionName,
-                "正在连接云更新服务器…",
-                () -> {
-                    if (dlRef[0] != null) {
-                        dlRef[0].cancel();
-                    }
-                    dismissActiveDialog();
-                    Toast.makeText(this, "已取消更新下载", Toast.LENGTH_SHORT).show();
-                });
-        activeDialog = progHandle.dialog;
-
-        dlRef[0] = UpdateChecker.download(
-                this,
-                checkInfo,
-                (downloaded, total, stageText) -> {
-                    if (isAlive() && (dlRef[0] == null || !dlRef[0].isCancelled())) {
-                        progHandle.update(downloaded, total, stageText);
-                    }
-                },
-                info -> {
-                    if (!isAlive()) return;
-                    if ((dlRef[0] != null && dlRef[0].isCancelled())
-                            || UpdateChecker.MSG_CANCELLED.equals(info.message)) {
-                        return;
-                    }
-                    if (UpdateChecker.MSG_STAGED_SELF_UPDATE.equals(info.message)) {
-                        progHandle.switchToInstalling(
-                                "正在静默安装",
-                                "已完成 SHA-256 校验，正在覆盖安装 v" + checkInfo.versionName + "，完成后将自动重新打开…");
-                        cancelRootInstallFallback();
-                        rootInstallFallbackTask = () -> fallbackToSystemInstaller(
-                                "后台静默安装耗时较长或被系统拦截，已切换至系统安装器，请确认安装。");
-                        handler.postDelayed(rootInstallFallbackTask, ROOT_INSTALL_FALLBACK_TIMEOUT_MS);
-                        return;
-                    }
-                    dismissActiveDialog();
-                    activeDialog = ui.showInfoDialog(this, "云更新", info.message, "知道了", null);
-                });
     }
 
     private void resetStatus() {
@@ -721,10 +575,6 @@ public class MainActivity extends Activity {
         TextView verChip = ui.text(this, verStr + " · Liquid Glass", 10.8f, ui.accent, true);
         verChip.setPadding(dp(7.5f), dp(1.5f), dp(7.5f), dp(1.5f));
         verChip.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
-        verChip.setOnClickListener(v -> {
-            Ui.performClickHaptic(v);
-            checkUpdate(true);
-        });
         brandSubRow.addView(verChip);
 
         TextView subDesc = ui.text(this, "星河岛实时网速", 11.5f, ui.sub, false);
@@ -871,26 +721,15 @@ public class MainActivity extends Activity {
         root.addView(bentoRow1, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(9)));
 
-        LinearLayout bentoRow2 = new LinearLayout(this);
-        bentoRow2.setOrientation(LinearLayout.HORIZONTAL);
-        bentoRow2.addView(buildBentoActionTile(
+        View restartTile = buildBentoActionTile(
                 Icons.restart(this, ui.accent, dp(19)),
                 "快捷重启",
-                "重载双进程作用域",
+                "一键重载系统界面与 FlClash 双进程作用域",
                 null,
-                v -> showRestartDialog()),
-                Ui.half(this, true));
-
-        TextView updSubHolder = ui.text(this, "云端版本与校验", 11f, ui.sub, false);
-        updateTileSub = updSubHolder;
-        bentoRow2.addView(buildBentoActionTile(
-                Icons.downloadArrow(this, ui.accent, dp(19)),
-                "检查更新",
-                null,
-                updSubHolder,
-                v -> checkUpdate(true)),
-                Ui.half(this, false));
-        root.addView(bentoRow2);
+                v -> showRestartDialog());
+        root.addView(restartTile, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // 3. 环境与指南：清爽可折叠磨砂胶囊抽屉（主页仅保留本机环境与快速上手指南）
         root.addView(ui.sectionTitle(this, "环境与指南"));

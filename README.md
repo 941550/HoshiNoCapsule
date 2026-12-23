@@ -1,9 +1,9 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v51-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v52-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
-[![Privacy](https://img.shields.io/badge/Telemetry-Zero%20(纯净无统计)-2E9E5B?style=flat-square)](#隐私与联网说明)
+[![Offline](https://img.shields.io/badge/Network%20%26%20Permissions-Zero%20(零权限纯离线)-2E9E5B?style=flat-square)](#隐私与零权限说明)
 
 **Hoshi no Capsule** 是一款专为 **FlClash** 与 **星河岛（AstraIsland / 星流）** 打造的超轻量 LSPosed 模块（安装包仅约 `510 KB`）。它无需修改或重签名 FlClash 安装包，即可将 FlClash 前台通知中的实时上传 / 下载网速无缝投送上星河岛状态栏胶囊与展开大卡片，内置 **Bento 极光棱镜液态玻璃（Aurora Prism Liquid Glass）** 原生应用界面，配备 **11 款全系徽章「磁吸焦点转盘」**（5 款全透明异形镂空**重工掐丝珐琅典藏徽章** + 5 款随主题色动态换肤的**经典极光/二次元徽章** + 原生图标，左右滑动居中放大即选、支持长按或点击放大鉴赏高清微雕大图）、状态栏胶囊真像素对称平衡与高速网速主题色点亮、展开卡片三套排版与 `50.00%` 磁吸震动厚胶囊滑块、原地无缝切换外观与返回首页零闪烁、跨进程静默暂停代理、原生退场动效以及息屏零唤醒省电休眠。
 
@@ -20,7 +20,7 @@
 - **杀后台防幽灵胶囊 & 丝滑 `Outro` 退场动效**：`Service.onDestroy` 生命周期兜底配合亮屏动态 `setStaleAt` 超时保护，强杀 FlClash 后自动回收残留胶囊；关闭代理时调用星河岛原生 `Outro` 丝滑呈现「已暂停」收尾动画。
 - **常驻 `SystemUI` 冷启动零丢包配置同步**：在未启动 FlClash 时修改模块设置，常驻 `SystemUI` 会自动持久化中转最新外观配置，下次 FlClash 冷启动首帧即刻对齐最新样式。
 - **息屏零唤醒 & 入口级零分配短路省电**：监听系统亮灭屏广播，息屏前自动解除超时并进入零唤醒深度休眠，亮屏瞬时恢复；亮屏网速静止时在 `onForeground` 入口直接短路跳过线程池派发，待机近乎零 CPU 开销。
-- **实时厚胶囊进度云更新 & 守护式 Root 静默安装**：内置实时百分比厚胶囊进度条下载弹窗，强制校验 SHA-256 完整性后执行脱离进程式 Root 静默覆盖自更新与一键双进程快捷重启。
+- **零权限 100% 纯本地离线架构**：清单不申请 `INTERNET` 或 `REQUEST_INSTALL_PACKAGES` 等任何权限，全包不含任何网络请求、自更新或遥测统计代码，仅通过本地进程间广播与星河岛 Binder IPC 通信。
 
 ## 安装与使用
 
@@ -32,17 +32,17 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-51.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-52.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
 3. 打开桌面上的 **Hoshi no Capsule**，点击中部 **快捷重启** 磁贴一键重启系统界面与 FlClash。
 4. 在 FlClash 中开启代理，顶部星河岛胶囊即可实时显示上下行网速；点击右上角齿轮进入「设置」可随时切换图标、卡片排版、整卡居中位置与极光棱镜配色，即时生效无需重启。
 
-## 隐私与联网说明
+## 隐私与零权限说明
 
-- **后台 Hook 100% 纯本地运行**：注入 `SystemUI` 与 `FlClash` 的代码仅通过本地系统广播与星河岛本地 Binder IPC 通信，**绝不发起任何网络请求**。
-- **零统计上报**：模块不含任何遥测、分析或第三方统计代码；全包唯一联网逻辑为 `UpdateChecker.java`（仅在打开模块桌面主页检查新版本或用户手动点击「下载并安装」更新包时请求云更新清单与二进制安装包，并强制校验 SHA-256）。
+- **全包零权限申请（Zero Permissions）**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`、`REQUEST_INSTALL_PACKAGES` 或任何敏感权限。
+- **100% 纯本地离线运行**：全包（含 UI 进程及注入 `SystemUI`、`FlClash` 的 Hook 逻辑）不含任何联网请求、远程热更新或第三方遥测统计代码，所有数据交换均通过本地广播与星河岛原生 Binder IPC 完成。
 
 ## 工作原理与目录结构
 
@@ -55,9 +55,7 @@
 | `src/com/hoshinocapsule/MainActivity.java` | 模块桌面首页：Bento 一屏式双速率磨砂舱、`2×2` 健康矩阵、`2×2` 快捷磁贴与环境/指南折叠抽屉 |
 | `src/com/hoshinocapsule/SettingsActivity.java` | 模块设置页：置顶可互动实时预览台、对称六合一图标船坞、智能折叠排版卡、零跳顶原地换肤与双重折叠磨砂胶囊更新日志 |
 | `src/com/hoshinocapsule/Ui.java` / `Icons.java` | 极光棱镜原生液态玻璃渲染引擎、呼吸极光底幕、液态开关、悬浮弹出菜单、厚胶囊进度弹窗与矢量徽章绘制 |
-| `src/com/hoshinocapsule/UpdateChecker.java` | 安全云更新：JSON 清单解析、实时下载进度回调、SHA-256 校验与 `nohup` 脱离进程式 Root 自更新 |
 | `make_res.py` / `pack_apk.py` / `r8-rules.pro` | 零 Gradle 纯净构建链：自动生成多分辨率图标、`resources.arsc`、二进制 AXML 清单与 R8 规则 |
-| `worker.js` / `publish.py` | Cloudflare Worker 云更新服务端脚本与命令行发布工具 |
 
 ## 从源码编译
 
@@ -65,11 +63,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-51.apk
+# 编译产物：HoshiNoCapsule-52.apk
 ```
 
 ## 近期更新日志
 
+- **v52**：彻底移除云更新模块、`ApkProvider` 以及 `INTERNET` / `REQUEST_INSTALL_PACKAGES` 权限，全包实现**零权限申请、零网络代码 100% 纯本地离线运行**。
 - **v51**：磁吸徽章转盘两侧升级为原生硬件级 Alpha 透明渐隐裁切（切换任意主题色均零色差块），修复滑动未停稳切换外观时徽章回跳；将星河岛状态回调统一串行化至工作线程并在 `NOT_CONNECTED` 时自动复位重连；新增系统字体与显示大小调整后自动重新计算胶囊挖孔对称与卡片 `50.00%` 居中留白；优化大字号下首页主卡双胶囊弹性防挤压排版；修复 Root 静默自更新 8 秒兜底过早误弹系统安装器的问题并增加下载包名校验。
 - **v50**：徽章选择器全新升级为 **11 款全系徽章「磁吸焦点转盘」**（左右滑动居中自动放大、刻度微震滑到即选，支持长按或点「放大鉴赏」查看高清微雕大图），新增全透明异形镂空重工掐丝珐琅工艺的 **「云鹤衔星」「九尾星狐」「沧溟云龙」「琉璃灵蝶」「金鸾流火」** 五款精雕徽章，同时完整保留随主题色实时换肤的 **「星轨脉冲」「星芒灵猫」「跃迁星漩」「花火狐面」「幻星团子」** 五款经典徽章与原生图标（共 11 款）；桌面首页节点胶囊同步点缀当前徽章；修复锁屏撞上限流导致 25 秒后掉岛的竞态隐患，新增星流宿主重启断线自动重连自愈、退后台零延迟退订广播、返回首页零闪烁、快捷重启 Root 退出码校验以及云更新取消下载与残留缓存包自动清理。
 - **v49**：修复「双栏大字卡（`MirrorCard`）」在星流宿主设置中间文字时隐藏比分槽位导致不显示网速的问题，左中右三列大号高亮白字现分别直显实时上传速率、当前节点名称与实时下载速率（下方副行展示 CPU/内存或速率标签与运行时长），并与设置页预览台 1:1 同步。

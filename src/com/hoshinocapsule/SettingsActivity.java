@@ -58,6 +58,8 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v52", "纯离线零权限纯净版",
+                    "彻底移除云端更新组件与全部权限声明，全包实现零权限申请、零网络代码 100% 纯本地离线运行。"},
             {"v51", "透明渐隐边缘 & 跨线程竞态与字号自适应修复",
                     "磁吸徽章转盘两侧升级为原生硬件级 Alpha 透明渐隐裁切（切换任意主题色与呼吸底幕均零色差），修复滑动未停稳时切换外观偶发回跳一枚徽章的问题；跨进程星河岛回调统一串行化至单工作线程并在断连时即时复位重绑；新增系统字体/显示大小变更自动重算胶囊对称与卡片 50.00% 居中留白；优化大字号下首页顶栏双胶囊自适应防挤压排版与图标静态缓存；修复 Root 静默自更新 8 秒过早误弹系统安装器的问题并新增下载包名一致性校验。"},
             {"v50", "11 款全系徽章磁吸焦点转盘 & 省电自愈打磨",
@@ -678,7 +680,7 @@ public class SettingsActivity extends Activity {
                 "1. LSPosed 勾选「系统界面」与「FlClash」作用域",
                 "2. 更新后点首页「快捷重启」一键重载双进程",
                 "3. 置顶预览台支持点按展开/收起并同步当前真实节点与网速",
-                "4. 息屏自动零唤醒休眠；除云更新外零任何后台联网请求"
+                "4. 息屏自动零唤醒休眠；全包零联网权限，100% 纯本地离线运行"
         };
         for (int i = 0; i < helpItems.length; i++) {
             TextView pill = ui.text(this, helpItems[i], 11.8f, ui.text, true);
