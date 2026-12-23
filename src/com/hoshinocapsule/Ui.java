@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -82,16 +83,64 @@ final class Ui {
             "上传 + 下载"
     };
 
-    static final String[] DASH_ICON_KEYS = {"star", "neko", "vortex", "kitsune", "dango", "app"};
-    static final String[] DASH_ICON_SHORTS = {"星轨", "灵猫", "星漩", "狐面", "团子", "原生"};
-    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "星芒灵猫", "跃迁星漩", "花火狐面", "幻星团子", "应用图标"};
+    static final String[] DASH_ICON_KEYS = {
+            "crane", "fox", "loong", "butterfly", "phoenix",
+            "star", "neko", "vortex", "kitsune", "dango",
+            "app"
+    };
+    static final String[] DASH_ICON_SHORTS = {
+            "云鹤", "星狐", "云龙", "灵蝶", "金鸾",
+            "星轨", "灵猫", "星漩", "狐面", "团子",
+            "原生"
+    };
+    static final String[] DASH_ICON_NAMES = {
+            "云鹤衔星", "九尾星狐", "沧溟云龙", "琉璃灵蝶", "金鸾流火",
+            "星轨脉冲", "星芒灵猫", "跃迁星漩", "花火狐面", "幻星团子",
+            "应用图标"
+    };
+    static final String[] DASH_ICON_SERIES = {
+            "重工珐琅", "重工珐琅", "重工珐琅", "重工珐琅", "重工珐琅",
+            "经典极光", "经典极光", "经典极光", "经典二次元", "经典二次元",
+            "宿主原生"
+    };
     static final String[] DASH_ICON_DESCS = {
+            "星宿金环流云瑞鹤",
+            "九尾金焰环抱星璇",
+            "青玉瑞龙踏浪戏星",
+            "紫晶彩绘燕尾星冠",
+            "孔雀翠翎鎏金星钻",
             "星环与发光四芒星",
             "猫耳剪影微星徽章",
-            "三叶跃迁流光旋臂",
+            "三叶旋涡星核脉冲",
             "祭典灵狐笑颜假面",
             "呆毛星冠软萌团子",
             "FlClash 原生图标"
+    };
+    static final String[] DASH_ICON_CRAFTS = {
+            "重工掐丝珐琅 · 异形镂空微雕",
+            "重工掐丝珐琅 · 异形镂空微雕",
+            "重工掐丝珐琅 · 异形镂空微雕",
+            "重工掐丝珐琅 · 异形镂空微雕",
+            "重工掐丝珐琅 · 异形镂空微雕",
+            "磨砂极光玻璃 · 随主题色动态换肤",
+            "磨砂极光玻璃 · 随主题色动态换肤",
+            "磨砂极光玻璃 · 随主题色动态换肤",
+            "二次元极光圆章 · 随主题色动态换肤",
+            "二次元极光圆章 · 随主题色动态换肤",
+            "宿主原生图标 · 抗锯齿圆章"
+    };
+    static final String[] DASH_ICON_LORES = {
+            "鎏金掐丝勾勒展翼瑞鹤与星宿金环，幽蓝流云填彩，寓意扶摇万里、星途畅达。",
+            "赤金掐丝细雕九尾灵狐环抱曜石星璇，暖珀流火点染尾尖，灵动轻盈而流光溢彩。",
+            "青玉碧髓珐琅铺陈盘桓瑞龙，金丝精雕鳞爪踏浪戏星，沉稳威严且气韵生动。",
+            "紫晶幻彩透明珐琅晕染燕尾双翼，细金丝勾出翅脉与星冠，通透如琉璃凝光。",
+            "孔雀翠翎与鎏金尾羽交织成环，金丝嵌星钻点亮羽冠，华美绚烂如流火凌空。",
+            "经典初代极光玻璃圆章：26° 倾角流光星环伴随卫星光点，中央四芒星核随 4 套主题色实时折射变色。",
+            "人气灵猫极光圆章：圆润猫耳剪影配弯弯笑眼与额间四芒星印记，随主题色切换星河蓝、紫、青、粉。",
+            "三旋臂流光羽翼围绕高光星珠旋转，在小尺寸状态栏主副胶囊中拥有极高的几何辨识度。",
+            "夏日祭典尖耳灵狐假面：额间星焰纹、弯月笑眼与俏皮狐须随当前所选主题强调色同步点亮。",
+            "软萌 Q 弹团子造型：头顶翘起白色呆毛与悬浮四芒星冠，脸颊红晕与猫嘴随主题色彩灵动呼应。",
+            "直接提取本机已安装的 FlClash 原生桌面图标并裁切为抗锯齿圆章，保持极简原厂辨识度。"
     };
 
     /** 展开卡片文字水平位置（万分比基点：0 = 0.00%，5000 = 50.00% 整卡正中，10000 = 100.00%）。 */
@@ -342,11 +391,11 @@ final class Ui {
         for (String k : DASH_ICON_KEYS) {
             if (k.equals(s)) return s;
         }
-        return "star";
+        return "crane";
     }
 
     static String getDashboardIcon(Context c) {
-        String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("dashboard_icon", "star");
+        String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("dashboard_icon", "crane");
         return normalizeDashIcon(s);
     }
 
@@ -370,6 +419,26 @@ final class Ui {
                 .putBoolean("center_card_text", center)
                 .apply();
         broadcastIslandConfig(c);
+    }
+
+
+
+    /**
+     * 进程内可见页面订阅引用计数：
+     * 解决首页与设置页相互跳转时（目标页 onStart 先于旧页 onStop 执行）旧页误发 subscribe=false 掐断实时流的问题，
+     * 同时确保从任意页面退回桌面或锁屏（计数归零）时第 0 毫秒立即退订后台每秒广播。
+     */
+    private static int activeUiSubscribers = 0;
+
+    static synchronized void retainLiveSubscription() {
+        activeUiSubscribers++;
+    }
+
+    static synchronized boolean releaseLiveSubscription() {
+        if (activeUiSubscribers > 0) {
+            activeUiSubscribers--;
+        }
+        return activeUiSubscribers == 0;
     }
 
     static int clampCardTextPosBp(int bp) {
@@ -542,8 +611,11 @@ final class Ui {
      * 从首页点进设置页时第 0 帧即可直接渲染已缓存的真实节点与实时网速，彻底消除等待跨进程广播的首帧闪烁。
      */
     static final class LiveSnapshot {
+        static volatile boolean hasSysUi = false;
+        static volatile int sysuiState = -1;
         static volatile boolean hasFlClash = false;
         static volatile boolean running = false;
+        static volatile String islandState = null;
         static volatile String title = "";
         static volatile String text = "";
         static volatile String uptime = "";
@@ -553,12 +625,45 @@ final class Ui {
 
         private LiveSnapshot() {}
 
+        static boolean hasAny() {
+            return hasSysUi || hasFlClash;
+        }
+
+        static void clear() {
+            hasSysUi = false;
+            sysuiState = -1;
+            clearFlClash();
+        }
+
+        static void clearFlClash() {
+            hasFlClash = false;
+            running = false;
+            islandState = null;
+            title = "";
+            text = "";
+            uptime = "";
+            cpu = "";
+            mem = "";
+            actionLabel = "";
+        }
+
         static void updateFromStatusIntent(Intent intent) {
             if (intent == null) return;
+            if (intent.hasExtra("sysui")) {
+                int s = intent.getIntExtra("sysui", -1);
+                if (s == 0 || s == 1) {
+                    sysuiState = s;
+                    hasSysUi = true;
+                }
+            }
             if (!intent.hasExtra("running")
                     && intent.getStringExtra("state") == null
                     && intent.getStringExtra("text") == null) {
-                return; // 忽略仅来自 SystemUI 的保活回执
+                return; // 仅来自 SystemUI 的状态回执已记录 sysuiState
+            }
+            String st = intent.getStringExtra("state");
+            if (st != null && !st.trim().isEmpty()) {
+                islandState = st.trim();
             }
             String rawText = intent.getStringExtra("text");
             boolean isRun = intent.hasExtra("running")
@@ -1557,6 +1662,104 @@ final class Ui {
         }
     }
 
+    /** 星尘珐琅徽章高清微雕大图鉴赏弹窗（本地复用 224x224 原图，深邃星夜展台衬托金丝与半透明珐琅光泽）。 */
+    Dialog showBadgeInspectDialog(Activity act, Bitmap badgeBmp, String craftTag,
+                                  String badgeName, String loreText,
+                                  boolean isSelected, Runnable onApply) {
+        LinearLayout box = new LinearLayout(act);
+        final Dialog dialog = createBaseDialog(act, box, true);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        FrameLayout pedestal = new FrameLayout(act);
+        int pedSize = dp(act, 174);
+        int topGlow = 0xFF000000 | mixRgb(0x141B34, accent, 0.28f);
+        GradientDrawable pedBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{topGlow, 0xFF0E1326, 0xFF090C16});
+        pedBg.setCornerRadius(dp(act, coui ? 28 : 40));
+        pedBg.setStroke(Math.max(1, dp(act, 1.2f)), withAlpha(accent, 0x6E));
+        pedestal.setBackground(pedBg);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pedestal.setElevation(dp(act, 6));
+        }
+
+        ImageView badgeIv = new ImageView(act);
+        badgeIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        if (badgeBmp != null) {
+            badgeIv.setImageBitmap(badgeBmp);
+        }
+        int imgSize = dp(act, 144);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(imgSize, imgSize, Gravity.CENTER);
+        pedestal.addView(badgeIv, ilp);
+
+        LinearLayout.LayoutParams plp = lp(pedSize, pedSize, dp(act, 2), 0);
+        plp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(pedestal, plp);
+
+        badgeIv.setScaleX(0.86f);
+        badgeIv.setScaleY(0.86f);
+        badgeIv.setAlpha(0f);
+        badgeIv.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(230L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+
+        if (craftTag != null && !craftTag.isEmpty()) {
+            TextView tagTv = text(act, craftTag, 10.8f, accent, true);
+            tagTv.setSingleLine(true);
+            tagTv.setPadding(dp(act, 10.5f), dp(act, 3f), dp(act, 10.5f), dp(act, 3f));
+            tagTv.setBackground(roundRing(accentSoft, dp(act, 99), Math.max(1, dp(act, 0.8f)), accentBorder));
+            LinearLayout.LayoutParams tlp = lp(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(act, 14), 0);
+            tlp.gravity = Gravity.CENTER_HORIZONTAL;
+            box.addView(tagTv, tlp);
+        }
+
+        TextView titleTv = text(act, badgeName, 19f, text, true);
+        titleTv.setGravity(Gravity.CENTER);
+        box.addView(titleTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 9), 0));
+
+        if (loreText != null && !loreText.isEmpty()) {
+            TextView loreTv = text(act, loreText, 13.2f, sub, false);
+            loreTv.setGravity(Gravity.CENTER);
+            loreTv.setLineSpacing(0, 1.35f);
+            box.addView(loreTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 8), 0));
+        }
+
+        if (isSelected) {
+            TextView closeBtn = dialogPillButton(act, "当前使用中 · 关闭", 1, v -> dialog.dismiss());
+            box.addView(closeBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 18), 0));
+        } else {
+            LinearLayout btnRow = new LinearLayout(act);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            TextView closeBtn = dialogPillButton(act, "关闭", 0, v -> dialog.dismiss());
+            TextView applyBtn = dialogPillButton(act, "设为当前徽章", 2, v -> {
+                dialog.dismiss();
+                if (onApply != null) onApply.run();
+            });
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            leftLp.rightMargin = dp(act, 10);
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            btnRow.addView(closeBtn, leftLp);
+            btnRow.addView(applyBtn, rightLp);
+            box.addView(btnRow, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 18), 0));
+        }
+
+        dialog.show();
+        return dialog;
+    }
+
     /** 云更新实时下载与静默安装弹窗句柄。 */
     static final class ProgressDialogHandle {
         final Dialog dialog;
@@ -1567,10 +1770,11 @@ final class Ui {
         private final TextView percentTv;
         private final ProgressBar installSpinner;
         private final TextView installNoteTv;
+        private final TextView cancelBtn;
 
         ProgressDialogHandle(Dialog dialog, TextView titleTv, CapsuleProgressView barView,
                              LinearLayout statsRow, TextView detailTv, TextView percentTv,
-                             ProgressBar installSpinner, TextView installNoteTv) {
+                             ProgressBar installSpinner, TextView installNoteTv, TextView cancelBtn) {
             this.dialog = dialog;
             this.titleTv = titleTv;
             this.barView = barView;
@@ -1579,6 +1783,7 @@ final class Ui {
             this.percentTv = percentTv;
             this.installSpinner = installSpinner;
             this.installNoteTv = installNoteTv;
+            this.cancelBtn = cancelBtn;
         }
 
         void update(long downloaded, long total, String stageNote) {
@@ -1606,6 +1811,9 @@ final class Ui {
             percentTv.setText("100%");
             barView.setVisibility(View.GONE);
             statsRow.setVisibility(View.GONE);
+            if (cancelBtn != null) {
+                cancelBtn.setVisibility(View.GONE);
+            }
             installSpinner.setVisibility(View.VISIBLE);
             installNoteTv.setText(note);
             installNoteTv.setVisibility(View.VISIBLE);
@@ -1619,6 +1827,11 @@ final class Ui {
     }
 
     ProgressDialogHandle showDownloadProgressDialog(Activity act, String titleStr, String initialDetail) {
+        return showDownloadProgressDialog(act, titleStr, initialDetail, null);
+    }
+
+    ProgressDialogHandle showDownloadProgressDialog(Activity act, String titleStr,
+                                                    String initialDetail, Runnable onCancel) {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, false);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1670,9 +1883,16 @@ final class Ui {
         box.addView(installNoteTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 10), dp(act, 4)));
 
+        TextView cancelBtn = null;
+        if (onCancel != null) {
+            cancelBtn = dialogPillButton(act, "取消下载", 0, v -> onCancel.run());
+            box.addView(cancelBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 16), 0));
+        }
+
         dialog.show();
         return new ProgressDialogHandle(dialog, titleTv, barView, statsRow,
-                detailTv, percentTv, spinner, installNoteTv);
+                detailTv, percentTv, spinner, installNoteTv, cancelBtn);
     }
 
     static String versionOf(Context c, String pkg) {

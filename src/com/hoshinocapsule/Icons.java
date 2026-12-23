@@ -1,7 +1,9 @@
 package com.hoshinocapsule;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -14,26 +16,22 @@ import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import io.github.libxposed.api.XposedModule;
+import java.io.InputStream;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
- * 矢量图标绘制库：
+ * 图标与重工掐丝珐琅徽章加载库（v51）：
  * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb / downloadArrow）
- * - 星河岛胶囊与展开大卡片高清磨砂极光玻璃徽章（星轨脉冲 star / 星芒灵猫 neko / 跃迁星漩 vortex / 花火狐面 kitsune / 幻星团子 dango / 应用图标 app）
+ * - 星河岛胶囊与展开大卡片五款全透明异形镂空重工掐丝珐琅徽章（云鹤衔星 crane / 九尾星狐 fox / 沧溟云龙 loong / 琉璃灵蝶 butterfly / 金鸾流火 phoenix）
+ *   支持模块本进程 AssetManager、LSPosed ClassLoader 资源流与模块 APK 路径 ZipFile 三重跨进程零失败解码缓存
  */
 final class Icons {
+    private static final ConcurrentHashMap<String, Bitmap> BADGE_CACHE = new ConcurrentHashMap<String, Bitmap>();
+
     private Icons() {}
-
-    private static int withAlpha(int rgb, int alpha) {
-        return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
-    }
-
-    private static int mixColor(int c1, int c2, float ratio) {
-        float inv = 1f - ratio;
-        int r = Math.round(((c1 >> 16) & 0xFF) * inv + ((c2 >> 16) & 0xFF) * ratio);
-        int g = Math.round(((c1 >> 8) & 0xFF) * inv + ((c2 >> 8) & 0xFF) * ratio);
-        int b = Math.round((c1 & 0xFF) * inv + (c2 & 0xFF) * ratio);
-        return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
-    }
 
     /** 返回与当前主题色匹配的星河岛卡片强调色。 */
     static int dashboardAccentColor(String accentKey) {
@@ -56,7 +54,7 @@ final class Icons {
 
     /** 供模块设置页跨包预览目标应用（优先 FlClash，未安装时回退自身图标）的圆形桌面图标。 */
     static Bitmap appIconBadgeForPreview(Context ctx, String targetPkg, String fallbackAccent) {
-        if (ctx == null) return dashboardBadge("star", fallbackAccent);
+        if (ctx == null) return dashboardBadge(null, null, "crane", fallbackAccent);
         Drawable d = null;
         try {
             if (targetPkg != null && !targetPkg.isEmpty()) {
@@ -71,7 +69,7 @@ final class Icons {
             }
         }
         Bitmap bmp = renderDrawableCircle(d);
-        return bmp != null ? bmp : dashboardBadge("star", fallbackAccent);
+        return bmp != null ? bmp : dashboardBadge(ctx, null, "crane", fallbackAccent);
     }
 
     private static Bitmap renderDrawableCircle(Drawable d) {
@@ -105,12 +103,83 @@ final class Icons {
         }
     }
 
+    private static int withAlpha(int rgb, int alpha) {
+        return ((alpha & 0xFF) << 24) | (rgb & 0x00FFFFFF);
+    }
+
+    private static int mixColor(int c1, int c2, float ratio) {
+        float inv = 1f - ratio;
+        int r = Math.round(((c1 >> 16) & 0xFF) * inv + ((c2 >> 16) & 0xFF) * ratio);
+        int g = Math.round(((c1 >> 8) & 0xFF) * inv + ((c2 >> 8) & 0xFF) * ratio);
+        int b = Math.round((c1 & 0xFF) * inv + (c2 & 0xFF) * ratio);
+        return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
+    }
+
+    static boolean isEnamelBadgeKey(String raw) {
+        return "crane".equals(raw) || "fox".equals(raw) || "loong".equals(raw)
+                || "butterfly".equals(raw) || "phoenix".equals(raw);
+    }
+
+    static boolean isClassicBadgeKey(String raw) {
+        return "star".equals(raw) || "neko".equals(raw) || "vortex".equals(raw)
+                || "kitsune".equals(raw) || "dango".equals(raw);
+    }
+
+    static String normalizeEnamelKey(String raw) {
+        if (isEnamelBadgeKey(raw)) {
+            return raw;
+        }
+        return "crane";
+    }
+
+    private static String normalizeAccentKey(String accentKey) {
+        if ("violet".equals(accentKey) || "cyan".equals(accentKey) || "pink".equals(accentKey)) {
+            return accentKey;
+        }
+        return "blue";
+    }
+
+    static Bitmap dashboardBadge(Context ctx, String iconStyle, String accentKey) {
+        return dashboardBadge(ctx, null, iconStyle, accentKey);
+    }
+
     /**
-     * 绘制 160x160 高清抗锯齿磨砂极光玻璃徽章（四角 alpha=0，绕过星流圆形白底填充，同时在浅色设置页卡片上也保持深邃通透感）。
-     * @param iconStyle "star"（星轨脉冲）/ "neko"（星芒灵猫）/ "vortex"（跃迁星漩）/ "kitsune"（花火狐面）/ "dango"（幻星团子）
-     * @param accentKey "blue" / "violet" / "cyan" / "pink"
+     * 统一解析全系徽章位图（带线程安全内存缓存）：
+     * - 5 款重工掐丝珐琅徽章（crane / fox / loong / butterfly / phoenix）：加载 224x224 全透明异形镂空微雕图层；
+     * - 5 款经典极光与二次元徽章（star / neko / vortex / kitsune / dango）：绘制 160x160 磨砂极光玻璃圆章并随主题色动态换肤。
      */
-    static Bitmap dashboardBadge(String iconStyle, String accentKey) {
+    static Bitmap dashboardBadge(Context ctx, XposedModule mod, String iconStyle, String accentKey) {
+        if (isClassicBadgeKey(iconStyle)) {
+            String cleanAcc = normalizeAccentKey(accentKey);
+            String cacheKey = "classic:" + iconStyle + "|" + cleanAcc;
+            Bitmap cached = BADGE_CACHE.get(cacheKey);
+            if (cached != null && !cached.isRecycled()) {
+                return cached;
+            }
+            Bitmap rendered = renderClassicVectorBadge(iconStyle, cleanAcc);
+            if (rendered != null) {
+                BADGE_CACHE.put(cacheKey, rendered);
+                return rendered;
+            }
+            return buildFallbackGoldStar();
+        }
+
+        String cleanKey = normalizeEnamelKey(iconStyle);
+        Bitmap cached = BADGE_CACHE.get(cleanKey);
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+
+        Bitmap decoded = decodeEnamelAsset(ctx, mod, cleanKey);
+        if (decoded != null) {
+            BADGE_CACHE.put(cleanKey, decoded);
+            return decoded;
+        }
+        return buildFallbackGoldStar();
+    }
+
+    /** 绘制原版 160x160 高清抗锯齿磨砂极光玻璃与二次元徽章（星轨 / 灵猫 / 星漩 / 狐面 / 团子，随 4 套主题色动态变色）。 */
+    private static Bitmap renderClassicVectorBadge(String iconStyle, String accentKey) {
         final int size = 160;
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         bmp.eraseColor(0x00000000);
@@ -354,7 +423,6 @@ final class Icons {
         cv.drawCircle(cx, cy, 9.2f, pearl);
     }
 
-    /** 花火狐面（kitsune）：尖耳祭典灵狐假面 + 额间四芒星焰纹 + 弯月笑眼 + 脸颊狐须纹。 */
     private static void drawKitsuneEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core, int vividAccent) {
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setStyle(Paint.Style.FILL);
@@ -425,7 +493,6 @@ final class Icons {
         cv.drawPath(whiskers, whiskerStroke);
     }
 
-    /** 幻星团子（dango）：Q 弹软萌团子身 + 头顶呆毛星冠 + 二次元竖瞳腮红猫嘴。 */
     private static void drawDangoEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core, int vividAccent) {
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setStyle(Paint.Style.FILL);
@@ -501,6 +568,106 @@ final class Icons {
         mouth.quadTo(48f * s, 61.2f * s, 50f * s, 58.6f * s);
         mouth.quadTo(52f * s, 61.2f * s, 54.2f * s, 58.2f * s);
         cv.drawPath(mouth, mouthPaint);
+    }
+
+    private static Bitmap decodeEnamelAsset(Context ctx, XposedModule mod, String cleanKey) {
+        final String relAsset = "badges/" + cleanKey + ".webp";
+        final String zipEntryName = "assets/" + relAsset;
+
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        opts.inScaled = false;
+
+        // 1. 模块自身 UI 进程直接通过 AssetManager 解码
+        if (ctx != null && IslandModule.PACKAGE.equals(ctx.getPackageName())) {
+            try (InputStream in = ctx.getAssets().open(relAsset)) {
+                Bitmap b = BitmapFactory.decodeStream(in, null, opts);
+                if (b != null) return b;
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 2. 通过模块 ClassLoader 直接从 APK 资源流读取（兼容本进程与常规 PathClassLoader）
+        try {
+            ClassLoader cl = Icons.class.getClassLoader();
+            if (cl != null) {
+                try (InputStream in = cl.getResourceAsStream(zipEntryName)) {
+                    if (in != null) {
+                        Bitmap b = BitmapFactory.decodeStream(in, null, opts);
+                        if (b != null) return b;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. 在被 Hook 的 FlClash 进程内通过 libxposed getModuleApplicationInfo().sourceDir 直接读取模块 APK
+        if (mod != null) {
+            try {
+                ApplicationInfo ai = mod.getModuleApplicationInfo();
+                if (ai != null && ai.sourceDir != null && !ai.sourceDir.isEmpty()) {
+                    Bitmap b = decodeFromApkZip(ai.sourceDir, zipEntryName, opts);
+                    if (b != null) return b;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 4. 跨包 PackageManager sourceDir 兜底
+        if (ctx != null) {
+            try {
+                ApplicationInfo ai = ctx.getPackageManager().getApplicationInfo(IslandModule.PACKAGE, 0);
+                if (ai != null && ai.sourceDir != null && !ai.sourceDir.isEmpty()) {
+                    Bitmap b = decodeFromApkZip(ai.sourceDir, zipEntryName, opts);
+                    if (b != null) return b;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Bitmap decodeFromApkZip(String apkPath, String entryName, BitmapFactory.Options opts) {
+        try (ZipFile zf = new ZipFile(apkPath)) {
+            ZipEntry ze = zf.getEntry(entryName);
+            if (ze == null) return null;
+            try (InputStream in = zf.getInputStream(ze)) {
+                return BitmapFactory.decodeStream(in, null, opts);
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 极端异常兜底：绘制鎏金四芒星徽章，确保永不返回 null。 */
+    private static Bitmap buildFallbackGoldStar() {
+        final int size = 160;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        bmp.eraseColor(0x00000000);
+        Canvas cv = new Canvas(bmp);
+
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setShader(new RadialGradient(80f, 80f, 64f,
+                new int[]{0x88F6D88E, 0x22254690, 0x00000000},
+                new float[]{0f, 0.65f, 1f}, Shader.TileMode.CLAMP));
+        cv.drawCircle(80f, 80f, 64f, glow);
+
+        Path star = new Path();
+        for (int i = 0; i < 8; i++) {
+            float r = (i % 2 == 0) ? 54f : 18f;
+            double a = (i * Math.PI) / 4.0;
+            float x = (float) (80.0 + Math.cos(a) * r);
+            float y = (float) (80.0 + Math.sin(a) * r);
+            if (i == 0) star.moveTo(x, y);
+            else star.lineTo(x, y);
+        }
+        star.close();
+
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setShader(new LinearGradient(26f, 26f, 134f, 134f,
+                0xFFFFF5C8, 0xFFD49A38, Shader.TileMode.CLAMP));
+        cv.drawPath(star, fill);
+        return bmp;
     }
 
     private static Paint strokePaint(int color, float scale) {

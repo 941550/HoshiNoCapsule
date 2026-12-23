@@ -29,6 +29,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
  * 模块桌面首页（v44 全新 Bento 极光棱镜液态玻璃旗舰架构）：
@@ -47,6 +50,9 @@ public class MainActivity extends Activity {
     private static final int STATE_ERR = 3;
 
     private static final long HEARTBEAT_MS = 3500L;
+    private static final long ROOT_INSTALL_FALLBACK_TIMEOUT_MS = 20000L;
+    private static Bitmap cachedRoundLauncherBmp;
+    private static int cachedRoundLauncherPx = -1;
 
     private Ui ui;
     private String signature;
@@ -56,7 +62,9 @@ public class MainActivity extends Activity {
 
     // 主视觉实时状态与双速率舱引用
     private TextView heroLiveBadge;
+    private ImageView heroNodeBadgeIcon;
     private TextView heroNodeTag;
+    private String shownBadgeSig = "";
     private TextView upSpeedVal;
     private TextView downSpeedVal;
     private TextView sysuiStatus;
@@ -67,15 +75,20 @@ public class MainActivity extends Activity {
     private TextView updateTileSub;
 
     private Dialog activeDialog;
+    private Runnable rootInstallFallbackTask;
 
     private boolean gotFlClash;
     private boolean gotSysUi;
+    private boolean freshFlClashReply;
+    private boolean freshSysUiReply;
     private boolean proxyActiveNow;
     private String lastIslandState;
     private boolean updatePrompted = false;
     private boolean receiverRegistered = false;
+    private boolean holdingLiveSub = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable timeoutTask = this::afterTimeout;
     private final Runnable heartbeatTask = new Runnable() {
         @Override
         public void run() {
@@ -88,10 +101,19 @@ public class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
+            int sys = intent.getIntExtra("sysui", -1);
+            if (sys == 0 || sys == 1) {
+                freshSysUiReply = true;
+            }
+            if (intent.hasExtra("running")
+                    || intent.getStringExtra("state") != null
+                    || intent.getStringExtra("text") != null) {
+                freshFlClashReply = true;
+            }
             Ui.LiveSnapshot.updateFromStatusIntent(intent);
             applyState(
                     intent.getStringExtra("state"),
-                    intent.getIntExtra("sysui", -1),
+                    sys,
                     intent.getStringExtra("text"),
                     intent.getStringExtra("title"),
                     intent.hasExtra("running") ? Boolean.valueOf(intent.getBooleanExtra("running", false)) : null);
@@ -121,6 +143,9 @@ public class MainActivity extends Activity {
         if (restoredY > 0) {
             Ui.restoreScrollBeforeDraw(homeScroll, restoredY);
         }
+        if (savedInstanceState == null) {
+            UpdateChecker.cleanupInstalledCache(this, false);
+        }
         handleJustUpdatedIntent(getIntent());
     }
 
@@ -141,12 +166,40 @@ public class MainActivity extends Activity {
         handleJustUpdatedIntent(intent);
     }
 
+    private void cancelRootInstallFallback() {
+        if (rootInstallFallbackTask != null) {
+            handler.removeCallbacks(rootInstallFallbackTask);
+            rootInstallFallbackTask = null;
+        }
+    }
+
+    private void fallbackToSystemInstaller(String reasonMsg) {
+        cancelRootInstallFallback();
+        if (!isAlive()) return;
+        dismissActiveDialog();
+        if (UpdateChecker.openSystemInstaller(getApplicationContext())) {
+            activeDialog = ui.showInfoDialog(this, "云更新",
+                    reasonMsg, "知道了", null);
+        } else {
+            activeDialog = ui.showInfoDialog(this, "云更新",
+                    "静默安装未完成，请手动覆盖安装新版 APK。", "知道了", null);
+        }
+    }
+
     private void handleJustUpdatedIntent(Intent in) {
-        if (in == null || !in.getBooleanExtra("just_updated", false)) {
+        if (in == null) return;
+        if (in.getBooleanExtra("root_install_failed", false)) {
+            in.removeExtra("root_install_failed");
+            fallbackToSystemInstaller("Root 静默安装未能完成，已自动切换至系统安装器，请确认安装。");
             return;
         }
+        if (!in.getBooleanExtra("just_updated", false)) {
+            return;
+        }
+        cancelRootInstallFallback();
         in.removeExtra("just_updated");
         updatePrompted = true;
+        UpdateChecker.cleanupInstalledCache(this, true);
         String curVer = Ui.versionOf(this, getPackageName());
         final String vName = (curVer != null && !curVer.isEmpty()) ? curVer : IslandModule.VERSION_NAME;
         handler.postDelayed(() -> {
@@ -170,6 +223,7 @@ public class MainActivity extends Activity {
         dismissActiveDialog();
         ui = new Ui(this);
         signature = ui.signature();
+        shownBadgeSig = "";
         ui.setupStatusBar(this);
         View newRoot = buildUi();
         if (homeScroll != null && (topPad > 0 || botPad > 0)) {
@@ -180,7 +234,11 @@ public class MainActivity extends Activity {
             homeScroll.requestApplyInsets();
         }
         Ui.restoreScrollBeforeDraw(homeScroll, savedY);
-        refreshStatusNow();
+        if (receiverRegistered) {
+            refreshStatus(false);
+        } else if (Ui.LiveSnapshot.hasAny()) {
+            applySnapshotToViews();
+        }
     }
 
     @Override
@@ -188,6 +246,8 @@ public class MainActivity extends Activity {
         super.onResume();
         if (ui == null || !new Ui(this).signature().equals(signature)) {
             rebuildHomeInPlace();
+        } else {
+            refreshHeroBadgeIcon();
         }
     }
 
@@ -196,6 +256,12 @@ public class MainActivity extends Activity {
         super.onStart();
         if (ui != null && !new Ui(this).signature().equals(signature)) {
             rebuildHomeInPlace();
+        } else {
+            refreshHeroBadgeIcon();
+        }
+        if (!holdingLiveSub) {
+            holdingLiveSub = true;
+            Ui.retainLiveSubscription();
         }
         IntentFilter filter = new IntentFilter(ACTION_STATUS);
         if (!receiverRegistered) {
@@ -206,7 +272,7 @@ public class MainActivity extends Activity {
             }
             receiverRegistered = true;
         }
-        refreshStatusNow();
+        refreshStatus(false);
         handler.removeCallbacks(heartbeatTask);
         handler.postDelayed(heartbeatTask, HEARTBEAT_MS);
         checkUpdate(false);
@@ -216,7 +282,12 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         handler.removeCallbacksAndMessages(null);
-        sendQuery(false);
+        if (holdingLiveSub) {
+            holdingLiveSub = false;
+            if (Ui.releaseLiveSubscription()) {
+                sendQuery(false);
+            }
+        }
         if (receiverRegistered) {
             try {
                 unregisterReceiver(receiver);
@@ -243,15 +314,61 @@ public class MainActivity extends Activity {
     }
 
     private void refreshStatusNow() {
-        gotFlClash = false;
-        gotSysUi = false;
-        proxyActiveNow = false;
-        lastIslandState = null;
-        resetStatus();
+        refreshStatus(true);
+    }
+
+    /**
+     * 刷新双进程与星河岛状态：
+     * - forceReset = false（从设置页返回或前后台切换）：若已有进程内快照，第 0 帧直接保留绿灯与实时网速零闪烁无缝续接，并在后台静默探测；
+     * - forceReset = true（手动轻点健康矩阵或快捷重启后）：清空快照并显式进入检测态重新探测。
+     */
+    private void refreshStatus(boolean forceReset) {
+        if (forceReset) {
+            Ui.LiveSnapshot.clear();
+        }
+        freshFlClashReply = false;
+        freshSysUiReply = false;
+        if (forceReset || !Ui.LiveSnapshot.hasAny()) {
+            gotFlClash = false;
+            gotSysUi = false;
+            proxyActiveNow = false;
+            lastIslandState = null;
+            resetStatus();
+        } else {
+            applySnapshotToViews();
+        }
         refreshStreamVersion();
         sendQuery(true);
-        handler.removeCallbacks(this::afterTimeout);
-        handler.postDelayed(this::afterTimeout, 2200L);
+        handler.removeCallbacks(timeoutTask);
+        handler.postDelayed(timeoutTask, 2200L);
+    }
+
+    private void applySnapshotToViews() {
+        int snapSys = Ui.LiveSnapshot.hasSysUi ? Ui.LiveSnapshot.sysuiState : -1;
+        if (Ui.LiveSnapshot.hasFlClash) {
+            applyState(
+                    Ui.LiveSnapshot.islandState,
+                    snapSys,
+                    Ui.LiveSnapshot.text,
+                    Ui.LiveSnapshot.title,
+                    Boolean.valueOf(Ui.LiveSnapshot.running));
+        } else if (snapSys != -1) {
+            applyState(null, snapSys, null, null, null);
+        }
+    }
+
+    private void refreshHeroBadgeIcon() {
+        if (heroNodeBadgeIcon == null || ui == null) return;
+        String iconKey = Ui.getDashboardIcon(this);
+        String sig = iconKey + "|" + ui.accentKey;
+        if (sig.equals(shownBadgeSig) && heroNodeBadgeIcon.getDrawable() != null) {
+            return;
+        }
+        shownBadgeSig = sig;
+        Bitmap bmp = "app".equals(iconKey)
+                ? Icons.appIconBadgeForPreview(this, IslandModule.FLCLASH, ui.accentKey)
+                : Icons.dashboardBadge(this, iconKey, ui.accentKey);
+        heroNodeBadgeIcon.setImageBitmap(bmp);
     }
 
     private void sendQuery(boolean subscribe) {
@@ -312,38 +429,44 @@ public class MainActivity extends Activity {
 
     private void downloadUpdate(UpdateChecker.Result checkInfo) {
         if (!isAlive()) return;
+        cancelRootInstallFallback();
         dismissActiveDialog();
+        final UpdateChecker.DownloadHandle[] dlRef = new UpdateChecker.DownloadHandle[1];
         final Ui.ProgressDialogHandle progHandle = ui.showDownloadProgressDialog(
                 this,
                 "正在更新 v" + checkInfo.versionName,
-                "正在连接云更新服务器…");
+                "正在连接云更新服务器…",
+                () -> {
+                    if (dlRef[0] != null) {
+                        dlRef[0].cancel();
+                    }
+                    dismissActiveDialog();
+                    Toast.makeText(this, "已取消更新下载", Toast.LENGTH_SHORT).show();
+                });
         activeDialog = progHandle.dialog;
 
-        UpdateChecker.download(
+        dlRef[0] = UpdateChecker.download(
                 this,
                 checkInfo,
                 (downloaded, total, stageText) -> {
-                    if (isAlive()) {
+                    if (isAlive() && (dlRef[0] == null || !dlRef[0].isCancelled())) {
                         progHandle.update(downloaded, total, stageText);
                     }
                 },
                 info -> {
                     if (!isAlive()) return;
+                    if ((dlRef[0] != null && dlRef[0].isCancelled())
+                            || UpdateChecker.MSG_CANCELLED.equals(info.message)) {
+                        return;
+                    }
                     if (UpdateChecker.MSG_STAGED_SELF_UPDATE.equals(info.message)) {
                         progHandle.switchToInstalling(
                                 "正在静默安装",
                                 "已完成 SHA-256 校验，正在覆盖安装 v" + checkInfo.versionName + "，完成后将自动重新打开…");
-                        handler.postDelayed(() -> {
-                            if (!isAlive()) return;
-                            dismissActiveDialog();
-                            if (UpdateChecker.openSystemInstaller(getApplicationContext())) {
-                                activeDialog = ui.showInfoDialog(this, "云更新",
-                                        "后台静默安装超时，已切换至系统安装器，请确认安装。", "知道了", null);
-                            } else {
-                                activeDialog = ui.showInfoDialog(this, "云更新",
-                                        "静默安装未完成，请手动覆盖安装新版 APK。", "知道了", null);
-                            }
-                        }, 8000L);
+                        cancelRootInstallFallback();
+                        rootInstallFallbackTask = () -> fallbackToSystemInstaller(
+                                "后台静默安装耗时较长或被系统拦截，已切换至系统安装器，请确认安装。");
+                        handler.postDelayed(rootInstallFallbackTask, ROOT_INSTALL_FALLBACK_TIMEOUT_MS);
                         return;
                     }
                     dismissActiveDialog();
@@ -383,10 +506,17 @@ public class MainActivity extends Activity {
 
     private void afterTimeout() {
         if (!isAlive()) return;
-        if (!gotSysUi) {
+        if (!freshSysUiReply) {
+            gotSysUi = false;
+            Ui.LiveSnapshot.hasSysUi = false;
+            Ui.LiveSnapshot.sysuiState = -1;
             setMatrixState(sysuiStatus, "未生效", STATE_ERR);
         }
-        if (!gotFlClash) {
+        if (!freshFlClashReply) {
+            gotFlClash = false;
+            proxyActiveNow = false;
+            lastIslandState = null;
+            Ui.LiveSnapshot.clearFlClash();
             boolean installed = Ui.versionOf(this, IslandModule.FLCLASH) != null;
             setMatrixState(flClashStatus, installed ? "未运行" : "未安装", installed ? STATE_WARN : STATE_ERR);
             setMatrixState(islandStatus, "等待连接", STATE_GREY);
@@ -395,6 +525,7 @@ public class MainActivity extends Activity {
             if (heroNodeTag != null) {
                 heroNodeTag.setText("待连接");
             }
+            updateTwinSpeedPods(null, false);
             showDiagnosticHint(installed
                     ? "未收到 FlClash 响应：请打开 FlClash，或在 LSPosed 勾选「系统界面」与「FlClash」后点下方「快捷重启」。"
                     : "当前设备尚未安装 FlClash（com.follow.clash）。");
@@ -553,13 +684,22 @@ public class MainActivity extends Activity {
         }
 
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launcher);
         logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Drawable bgDrawable = logo.getDrawable();
-        if (bgDrawable instanceof BitmapDrawable) {
-            Bitmap src = ((BitmapDrawable) bgDrawable).getBitmap();
-            Bitmap rounded = roundedRectBitmap(src, innerAvatarPx, dp(13));
-            if (rounded != null) logo.setImageBitmap(rounded);
+        if (cachedRoundLauncherBmp != null && !cachedRoundLauncherBmp.isRecycled()
+                && cachedRoundLauncherPx == innerAvatarPx) {
+            logo.setImageBitmap(cachedRoundLauncherBmp);
+        } else {
+            logo.setImageResource(R.drawable.ic_launcher);
+            Drawable bgDrawable = logo.getDrawable();
+            if (bgDrawable instanceof BitmapDrawable) {
+                Bitmap src = ((BitmapDrawable) bgDrawable).getBitmap();
+                Bitmap rounded = roundedRectBitmap(src, innerAvatarPx, dp(13));
+                if (rounded != null) {
+                    cachedRoundLauncherBmp = rounded;
+                    cachedRoundLauncherPx = innerAvatarPx;
+                    logo.setImageBitmap(rounded);
+                }
+            }
         }
         avatarFrame.addView(logo, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -604,24 +744,62 @@ public class MainActivity extends Activity {
         // 1. 主视觉：实时投送状态 + 对称双速率磨砂舱 + 2x2 双进程与宿主健康胶囊矩阵
         LinearLayout heroCard = ui.card(this);
 
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int cardInnerW = Math.max(dp(220), screenW - pad * 2 - dp(ui.coui ? 14 : 16) * 2);
+
         LinearLayout heroTop = new LinearLayout(this);
         heroTop.setOrientation(LinearLayout.HORIZONTAL);
         heroTop.setGravity(Gravity.CENTER_VERTICAL);
 
         heroLiveBadge = ui.text(this, "● 正在检测状态…", 11.8f, ui.sub, true);
         heroLiveBadge.setSingleLine(true);
+        heroLiveBadge.setEllipsize(TextUtils.TruncateAt.END);
+        heroLiveBadge.setMaxWidth((int) (cardInnerW * 0.54f));
         heroLiveBadge.setPadding(dp(10.5f), dp(4), dp(10.5f), dp(4));
         heroTop.addView(heroLiveBadge);
 
-        heroTop.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        FrameLayout rightPillSlot = new FrameLayout(this);
+        LinearLayout.LayoutParams rslp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        rslp.leftMargin = dp(8);
 
+        LinearLayout heroNodePill = new LinearLayout(this);
+        heroNodePill.setOrientation(LinearLayout.HORIZONTAL);
+        heroNodePill.setGravity(Gravity.CENTER_VERTICAL);
+        heroNodePill.setPadding(dp(5.5f), dp(3f), dp(10f), dp(3f));
+        heroNodePill.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
+        heroNodePill.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
+            startActivity(new Intent(this, SettingsActivity.class));
+        });
+
+        heroNodeBadgeIcon = new ImageView(this);
+        heroNodeBadgeIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int nodeBadgePx = dp(18f);
+        LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(nodeBadgePx, nodeBadgePx);
+        nblp.rightMargin = dp(5);
+        heroNodePill.addView(heroNodeBadgeIcon, nblp);
+
+        final int fixedNodeOverheadPx = dp(5.5f + 10f + 5f) + nodeBadgePx + dp(2f);
         heroNodeTag = ui.text(this, "等待响应", 11.8f, ui.accent, true);
         heroNodeTag.setSingleLine(true);
         heroNodeTag.setEllipsize(TextUtils.TruncateAt.END);
-        heroNodeTag.setMaxWidth(dp(150));
-        heroNodeTag.setPadding(dp(10), dp(3.5f), dp(10), dp(3.5f));
-        heroNodeTag.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
-        heroTop.addView(heroNodeTag);
+        heroNodeTag.setMaxWidth(Math.max(dp(64), (int) (cardInnerW * 0.46f) - fixedNodeOverheadPx));
+        heroNodePill.addView(heroNodeTag);
+        shownBadgeSig = "";
+        refreshHeroBadgeIcon();
+
+        rightPillSlot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int slotW = r - l;
+            if (slotW > 0 && slotW != (or - ol) && heroNodeTag != null) {
+                heroNodeTag.setMaxWidth(Math.max(dp(56), slotW - fixedNodeOverheadPx));
+            }
+        });
+        rightPillSlot.addView(heroNodePill, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL));
+        heroTop.addView(rightPillSlot, rslp);
         heroCard.addView(heroTop, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(13)));
 
@@ -1045,28 +1223,80 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 StringBuilder cmd = new StringBuilder();
+                cmd.append("if [ \"$(id -u 2>/dev/null)\" != \"0\" ]; then exit 13; fi; ");
                 if (flclash) {
-                    cmd.append("am force-stop ").append(IslandModule.FLCLASH).append("; ");
+                    cmd.append("am force-stop ").append(IslandModule.FLCLASH).append(" >/dev/null 2>&1; ");
                 }
                 if (sysui) {
-                    cmd.append("killall ").append(IslandModule.SYSTEMUI)
-                            .append(" 2>/dev/null || kill -9 $(pidof ").append(IslandModule.SYSTEMUI).append("); ");
+                    cmd.append("(killall ").append(IslandModule.SYSTEMUI)
+                            .append(" >/dev/null 2>&1 || pkill -9 -f ").append(IslandModule.SYSTEMUI)
+                            .append(" >/dev/null 2>&1 || kill -9 $(pidof ").append(IslandModule.SYSTEMUI)
+                            .append(") >/dev/null 2>&1); ");
                 }
+                cmd.append("exit 0");
+
                 Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd.toString()});
-                p.waitFor();
+                try {
+                    p.getOutputStream().close();
+                } catch (Throwable ignored) {
+                }
+                ByteArrayOutputStream errBos = new ByteArrayOutputStream();
+                try (InputStream es = p.getErrorStream()) {
+                    byte[] buf = new byte[512];
+                    int n;
+                    while ((n = es.read(buf)) > 0) {
+                        if (errBos.size() < 1024) {
+                            errBos.write(buf, 0, n);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                try (InputStream is = p.getInputStream()) {
+                    byte[] buf = new byte[256];
+                    while (is.read(buf) > 0) {
+                        // drain stdout
+                    }
+                } catch (Throwable ignored) {
+                }
+                final int exitCode = p.waitFor();
+                final String errMsg = new String(errBos.toByteArray(), StandardCharsets.UTF_8).trim();
+                if (exitCode != 0) {
+                    handler.post(() -> {
+                        if (!isAlive()) return;
+                        dismissActiveDialog();
+                        String detail = "未获得 Root 授权（退出码 " + exitCode + "）"
+                                + (errMsg.isEmpty() ? "。" : "：" + errMsg + "\n")
+                                + "请在 Magisk / KernelSU / APatch 中为本模块开启超级用户权限，或前往系统设置手动强制停止系统界面与 FlClash。";
+                        activeDialog = ui.showInfoDialog(this, "未获得 Root 权限", detail, "知道了", null);
+                    });
+                    return;
+                }
+
+                handler.post(() -> {
+                    if (!isAlive()) return;
+                    Ui.LiveSnapshot.clear();
+                    if (!flclash && sysui) {
+                        Toast.makeText(this, "正在重载系统界面作用域…", Toast.LENGTH_SHORT).show();
+                    }
+                });
                 if (flclash) {
                     handler.postDelayed(() -> {
                         if (!isAlive()) return;
                         openApp(IslandModule.FLCLASH);
-                        handler.postDelayed(this::refreshStatusNow, 1500L);
+                        handler.postDelayed(() -> refreshStatus(true), 1500L);
                     }, sysui ? 1800L : 400L);
+                } else if (sysui) {
+                    handler.postDelayed(() -> {
+                        if (isAlive()) refreshStatus(true);
+                    }, 1800L);
                 }
             } catch (Throwable t) {
                 handler.post(() -> {
                     if (isAlive()) {
                         dismissActiveDialog();
-                        activeDialog = ui.showInfoDialog(this, "重启失败",
-                                "获取 Root 权限失败：" + t.getMessage(), "知道了", null);
+                        activeDialog = ui.showInfoDialog(this, "未获得 Root 权限",
+                                "无法调起 su 进程（" + t.getMessage() + "）。请在 Root 管理器中为本模块开启超级用户权限，或手动强制停止系统界面与 FlClash。",
+                                "知道了", null);
                     }
                 });
             }

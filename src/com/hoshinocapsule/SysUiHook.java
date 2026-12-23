@@ -46,7 +46,7 @@ final class SysUiHook {
     private static volatile String cachedCapsuleAlign = "balanced";
     private static volatile String cachedCardStyle = "compact";
     private static volatile String cachedDashMetrics = "all";
-    private static volatile String cachedDashIcon = "star";
+    private static volatile String cachedDashIcon = "crane";
     private static volatile String cachedAccent = "blue";
     private static volatile boolean cachedCenterText = true;
     private static volatile int cachedCardTextPosBp = DEFAULT_POS_BP;
@@ -153,7 +153,7 @@ final class SysUiHook {
             cachedCapsuleAlign = sp.getString(KEY_CAPSULE_ALIGN, "balanced");
             cachedCardStyle = sp.getString(KEY_CARD_STYLE, "compact");
             cachedDashMetrics = sp.getString(KEY_DASHBOARD_METRICS, "all");
-            cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "star");
+            cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "crane");
             cachedAccent = sp.getString(KEY_ACCENT, "blue");
             cachedCenterText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
             cachedCardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));

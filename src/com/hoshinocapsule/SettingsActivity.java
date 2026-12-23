@@ -1,5 +1,8 @@
 package com.hoshinocapsule;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.BroadcastReceiver;
@@ -18,12 +21,15 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -52,6 +58,10 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v51", "透明渐隐边缘 & 跨线程竞态与字号自适应修复",
+                    "磁吸徽章转盘两侧升级为原生硬件级 Alpha 透明渐隐裁切（切换任意主题色与呼吸底幕均零色差），修复滑动未停稳时切换外观偶发回跳一枚徽章的问题；跨进程星河岛回调统一串行化至单工作线程并在断连时即时复位重绑；新增系统字体/显示大小变更自动重算胶囊对称与卡片 50.00% 居中留白；优化大字号下首页顶栏双胶囊自适应防挤压排版与图标静态缓存；修复 Root 静默自更新 8 秒过早误弹系统安装器的问题并新增下载包名一致性校验。"},
+            {"v50", "11 款全系徽章磁吸焦点转盘 & 省电自愈打磨",
+                    "全新升级「磁吸焦点转盘」左右滑动选徽章（居中自动放大、刻度微震滑到即选、支持长按或点放大鉴赏高清微雕大图），新增「云鹤衔星」「九尾星狐」「沧溟云龙」「琉璃灵蝶」「金鸾流火」五款重工掐丝珐琅徽章并完整保留五款随主题色动态换肤的经典极光/二次元徽章与原生图标（共 11 款）；桌面首页节点胶囊同步点缀当前徽章；修复锁屏撞上限流 25 秒掉岛竞态，新增星流重启自动重连自愈、退后台零延迟退订广播、返回首页零闪烁、快捷重启校验 Root 退出码及云更新取消下载与缓存自动清理。"},
             {"v49", "修复双栏大字卡实时网速与节点直显",
                     "修复星流宿主 MirrorCard 模板因中间文字覆盖比分槽位导致双栏大字卡不显示实时网速的问题：现左中右三列大号亮白主字分别直显「↑ 上传速率」「当前节点名称」「↓ 下载速率」，下方副行同步展示「CPU / 内存」（或上传/下载标签）与运行时长，并 1:1 对齐设置页预览台。"},
             {"v48", "双栏大字卡 & 紧凑贴边胶囊 & 零闪烁直显",
@@ -111,6 +121,7 @@ public class SettingsActivity extends Activity {
 
     // 实时 FlClash 真实节点与上下行网速同步状态（未运行时自动回退示例数据）
     private boolean receiverRegistered = false;
+    private boolean holdingLiveSub = false;
     private boolean liveProxyRunning = false;
     private String liveNodeTitle = "";
     private String liveRawSpeedText = "";
@@ -191,8 +202,11 @@ public class SettingsActivity extends Activity {
     private TextView stageHintTv;
     private TextView stageToggleBtn;
 
-    // 2. 六合一图标船坞引用
+    // 2. 11 款全系徽章磁吸焦点转盘引用
     private TextView dockActiveDescTv;
+    private MagneticBadgeScrollView badgeCarouselView;
+    private int carouselFocusedIdx = -1;
+    private long lastCarouselBroadcastElapsed = 0L;
 
     // 3. 排版分组行与自动折叠容器引用
     private TextView capsuleModeValueTv;
@@ -275,11 +289,17 @@ public class SettingsActivity extends Activity {
     }
 
     private void queryFlClashLiveStatus() {
+        sendFlClashSubscribe(true);
+    }
+
+    private void sendFlClashSubscribe(boolean subscribe) {
         try {
             Intent query = new Intent(IslandModule.ACTION_QUERY);
             query.setPackage(IslandModule.FLCLASH);
-            query.putExtra("subscribe", true);
-            Ui.attachIslandConfigExtras(this, query, Ui.getConfigTimestamp(this));
+            query.putExtra("subscribe", subscribe);
+            if (subscribe) {
+                Ui.attachIslandConfigExtras(this, query, Ui.getConfigTimestamp(this));
+            }
             sendBroadcast(query);
         } catch (Throwable ignored) {
         }
@@ -287,6 +307,7 @@ public class SettingsActivity extends Activity {
 
     /** 原地无缝刷新深浅模式、圆角风格或主题色彩，在首帧绘制前锁定原滚动位置，不跳回顶部也不闪屏。 */
     private void applyAppearanceInPlace() {
+        commitCarouselSelectionNow();
         final int savedScrollY = (mainScroll != null) ? mainScroll.getScrollY() : 0;
         final int savedTopPad = (mainScroll != null) ? mainScroll.getPaddingTop() : 0;
         final int savedBotPad = (mainScroll != null) ? mainScroll.getPaddingBottom() : 0;
@@ -314,6 +335,10 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (!holdingLiveSub) {
+            holdingLiveSub = true;
+            Ui.retainLiveSubscription();
+        }
         if (!receiverRegistered) {
             IntentFilter filter = new IntentFilter(IslandModule.ACTION_STATUS);
             if (Build.VERSION.SDK_INT >= 33) {
@@ -337,11 +362,32 @@ public class SettingsActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        commitCarouselSelectionNow();
+        super.onPause();
+    }
+
+    private void commitCarouselSelectionNow() {
+        if (carouselFocusedIdx >= 0 && carouselFocusedIdx < Ui.DASH_ICON_KEYS.length) {
+            String targetKey = Ui.DASH_ICON_KEYS[carouselFocusedIdx];
+            if (!targetKey.equals(Ui.getDashboardIcon(this))) {
+                Ui.setDashboardIcon(this, targetKey);
+            }
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         repeatHandler.removeCallbacksAndMessages(null);
         liveHandler.removeCallbacks(liveHeartbeatTask);
         liveHandler.removeCallbacks(outroFinishTask);
+        if (holdingLiveSub) {
+            holdingLiveSub = false;
+            if (Ui.releaseLiveSubscription()) {
+                sendFlClashSubscribe(false);
+            }
+        }
         if (stagePhase == PHASE_OUTRO) {
             stagePhase = PHASE_STOPPED;
         }
@@ -377,7 +423,7 @@ public class SettingsActivity extends Activity {
             if ("app".equals(k)) {
                 previewIconBitmaps[i] = Icons.appIconBadgeForPreview(this, IslandModule.FLCLASH, ui.accentKey);
             } else {
-                previewIconBitmaps[i] = Icons.dashboardBadge(k, ui.accentKey);
+                previewIconBitmaps[i] = Icons.dashboardBadge(this, k, ui.accentKey);
             }
         }
     }
@@ -671,100 +717,544 @@ public class SettingsActivity extends Activity {
         void onChanged(boolean open);
     }
 
-    // ─────────────────────── 对称六合一液态玻璃图标船坞 ───────────────────────
+    // ─────────────────────── 方案 C：11 款全系徽章磁吸焦点转盘（居中放大 + 滑到即选 + 高清鉴赏） ───────────────────────
 
     private View buildIconDockCard() {
         LinearLayout card = ui.card(this);
-        int padH = dp(10.5f);
-        card.setPadding(padH, dp(12), padH, dp(12.5f));
+        int padH = dp(12);
+        card.setPadding(padH, dp(12), padH, dp(11.5f));
+        card.setClipChildren(false);
+        card.setClipToPadding(false);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(2), 0, dp(2), 0);
 
-        head.addView(ui.text(this, "同步换肤徽章", 13.8f, ui.text, true),
-                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(ui.text(this, "磁吸焦点转盘 (" + Ui.DASH_ICON_KEYS.length + ")", 13.8f, ui.text, true),
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
         String curIcon = Ui.getDashboardIcon(this);
         int initIdx = iconIndexOf(curIcon);
+        carouselFocusedIdx = initIdx;
+
         dockActiveDescTv = ui.text(this,
                 Ui.DASH_ICON_NAMES[initIdx] + " · " + Ui.DASH_ICON_DESCS[initIdx],
-                11.5f, ui.accent, true);
+                11.4f, ui.accent, true);
         dockActiveDescTv.setSingleLine(true);
         dockActiveDescTv.setEllipsize(TextUtils.TruncateAt.END);
-        head.addView(dockActiveDescTv);
+        dockActiveDescTv.setGravity(Gravity.END);
+        dockActiveDescTv.setPadding(dp(8), 0, 0, 0);
+        head.addView(dockActiveDescTv, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(head, Ui.lp(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(10)));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 0, dp(4)));
 
-        LinearLayout dockRow = new LinearLayout(this);
-        dockRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int count = Ui.DASH_ICON_KEYS.length;
+        final int itemW = dp(86);
+        final int itemGap = dp(12);
 
-        final LinearLayout[] dockItems = new LinearLayout[Ui.DASH_ICON_KEYS.length];
-        final TextView[] dockLabels = new TextView[Ui.DASH_ICON_KEYS.length];
+        final LinearLayout[] dockItems = new LinearLayout[count];
+        final TextView[] dockNames = new TextView[count];
+        final TextView[] dockSeries = new TextView[count];
 
-        for (int i = 0; i < Ui.DASH_ICON_KEYS.length; i++) {
+        LinearLayout trackRow = new LinearLayout(this);
+        trackRow.setOrientation(LinearLayout.HORIZONTAL);
+        trackRow.setGravity(Gravity.CENTER_VERTICAL);
+        trackRow.setClipChildren(false);
+        trackRow.setClipToPadding(false);
+
+        for (int i = 0; i < count; i++) {
             final int idx = i;
-            final String key = Ui.DASH_ICON_KEYS[i];
             boolean sel = (i == initIdx);
 
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(1.5f), dp(7.5f), dp(1.5f), dp(6.5f));
-            applyDockItemStyle(item, sel);
+            item.setPadding(dp(5), dp(10.5f), dp(5), dp(8.5f));
+            applyCarouselItemStyle(item, sel);
 
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             iv.setImageBitmap(previewIconBitmaps[i]);
-            int iconPx = dp(33.5f);
+            int iconPx = dp(52);
             item.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
 
-            TextView lb = ui.text(this, Ui.DASH_ICON_SHORTS[i], 10.8f, sel ? ui.accent : ui.sub, true);
-            lb.setSingleLine(true);
-            lb.setGravity(Gravity.CENTER);
-            lb.setPadding(0, dp(4.5f), 0, 0);
-            item.addView(lb);
+            TextView nm = ui.text(this, Ui.DASH_ICON_NAMES[i], 11.4f, sel ? ui.accent : ui.text, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            nm.setGravity(Gravity.CENTER);
+            nm.setPadding(0, dp(5), 0, 0);
+            item.addView(nm);
+
+            TextView chip = ui.text(this, Ui.DASH_ICON_SERIES[i], 9.2f, sel ? ui.accent : ui.sub, true);
+            chip.setSingleLine(true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(6.5f), dp(1.5f), dp(6.5f), dp(1.5f));
+            applySeriesChipStyle(chip, sel);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.topMargin = dp(3.5f);
+            item.addView(chip, clp);
 
             dockItems[i] = item;
-            dockLabels[i] = lb;
+            dockNames[i] = nm;
+            dockSeries[i] = chip;
 
             item.setOnClickListener(v -> {
                 Ui.performClickHaptic(v);
-                Ui.setDashboardIcon(this, key);
-                for (int k = 0; k < dockItems.length; k++) {
-                    boolean on = (k == idx);
-                    applyDockItemStyle(dockItems[k], on);
-                    dockLabels[k].setTextColor(on ? ui.accent : ui.sub);
+                if (badgeCarouselView != null) {
+                    badgeCarouselView.snapToIndex(idx, true, true);
                 }
-                if (dockActiveDescTv != null) {
-                    dockActiveDescTv.setText(Ui.DASH_ICON_NAMES[idx] + " · " + Ui.DASH_ICON_DESCS[idx]);
-                }
-                if (stagePhase != PHASE_ACTIVE) {
-                    liveHandler.removeCallbacks(outroFinishTask);
-                    stagePhase = PHASE_ACTIVE;
-                    applyStageVisibilityImmediate();
-                }
-                refreshLivePreviewStage();
             });
 
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i < Ui.DASH_ICON_KEYS.length - 1) {
-                dlp.rightMargin = dp(4.5f);
+            item.setOnLongClickListener(v -> {
+                try {
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                } catch (Throwable ignored) {
+                    Ui.performClickHaptic(v);
+                }
+                showBadgeInspectModal(idx, () -> {
+                    if (badgeCarouselView != null) {
+                        badgeCarouselView.snapToIndex(idx, true, true);
+                    }
+                });
+                return true;
+            });
+
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    itemW, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i < count - 1) {
+                ilp.rightMargin = itemGap;
             }
-            dockRow.addView(item, dlp);
+            trackRow.addView(item, ilp);
         }
 
-        card.addView(dockRow);
+        final CarouselRailIndicator railIndicator = new CarouselRailIndicator(
+                this,
+                ui.dark ? 0x24FFFFFF : 0x16131624,
+                ui.dark ? ui.accent : ui.accentFill);
+
+        badgeCarouselView = new MagneticBadgeScrollView(
+                this,
+                trackRow,
+                dockItems,
+                itemW,
+                itemGap,
+                initIdx,
+                new CarouselListener() {
+                    @Override
+                    public void onFocusChanged(int idx, boolean settled, boolean userInitiated) {
+                        onCarouselFocusUpdated(idx, settled, userInitiated, dockItems, dockNames, dockSeries);
+                    }
+
+                    @Override
+                    public void onScrollFraction(float fraction) {
+                        railIndicator.setFraction(fraction);
+                    }
+                });
+
+        card.addView(badgeCarouselView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 底部动态胶囊滑动指示条 + 居中提示 + 右侧「放大鉴赏」胶囊按钮
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        bottomRow.setPadding(dp(2), dp(5), dp(2), 0);
+
+        bottomRow.addView(railIndicator, new LinearLayout.LayoutParams(dp(50), dp(4.5f)));
+
+        TextView dockTip = ui.text(this, "左右滑动居中即选 · 长按看大图", 10.4f, ui.sub, false);
+        dockTip.setSingleLine(true);
+        dockTip.setEllipsize(TextUtils.TruncateAt.END);
+        dockTip.setGravity(Gravity.CENTER);
+        dockTip.setPadding(dp(6), 0, dp(6), 0);
+        bottomRow.addView(dockTip, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView zoomBtn = ui.text(this, "放大鉴赏", 10.5f, ui.accent, true);
+        zoomBtn.setSingleLine(true);
+        zoomBtn.setPadding(dp(8.5f), dp(3f), dp(8.5f), dp(3f));
+        zoomBtn.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
+        zoomBtn.setOnClickListener(v -> {
+            Ui.performClickHaptic(v);
+            int cur = (carouselFocusedIdx >= 0 && carouselFocusedIdx < count)
+                    ? carouselFocusedIdx
+                    : iconIndexOf(Ui.getDashboardIcon(this));
+            showBadgeInspectModal(cur, () -> {
+                if (badgeCarouselView != null) {
+                    badgeCarouselView.snapToIndex(cur, true, true);
+                }
+            });
+        });
+        bottomRow.addView(zoomBtn);
+
+        card.addView(bottomRow);
         return card;
     }
 
-    private void applyDockItemStyle(LinearLayout item, boolean selected) {
-        float r = dp(ui.coui ? 11 : 14);
+    private interface CarouselListener {
+        void onFocusChanged(int idx, boolean settled, boolean userInitiated);
+        void onScrollFraction(float fraction);
+    }
+
+    private void onCarouselFocusUpdated(int idx, boolean settled, boolean userInitiated,
+                                        LinearLayout[] dockItems, TextView[] dockNames, TextView[] dockSeries) {
+        if (idx < 0 || idx >= Ui.DASH_ICON_KEYS.length) return;
+        boolean idxChanged = (idx != carouselFocusedIdx);
+        carouselFocusedIdx = idx;
+
+        if (idxChanged) {
+            if (userInitiated && badgeCarouselView != null) {
+                Ui.performTickHaptic(badgeCarouselView);
+            }
+            for (int k = 0; k < dockItems.length; k++) {
+                boolean on = (k == idx);
+                applyCarouselItemStyle(dockItems[k], on);
+                dockNames[k].setTextColor(on ? ui.accent : ui.text);
+                dockSeries[k].setTextColor(on ? ui.accent : ui.sub);
+                applySeriesChipStyle(dockSeries[k], on);
+            }
+            if (dockActiveDescTv != null) {
+                dockActiveDescTv.setText(Ui.DASH_ICON_NAMES[idx] + " · " + Ui.DASH_ICON_DESCS[idx]);
+            }
+            if (stagePhase != PHASE_ACTIVE) {
+                liveHandler.removeCallbacks(outroFinishTask);
+                stagePhase = PHASE_ACTIVE;
+                applyStageVisibilityImmediate();
+            }
+            refreshLivePreviewStage();
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        String chosenKey = Ui.DASH_ICON_KEYS[idx];
+        if (settled || (idxChanged && (now - lastCarouselBroadcastElapsed >= 115L))) {
+            if (!chosenKey.equals(Ui.getDashboardIcon(this)) || settled) {
+                Ui.setDashboardIcon(this, chosenKey);
+                lastCarouselBroadcastElapsed = now;
+            }
+        }
+    }
+
+    private void showBadgeInspectModal(int idx, Runnable onApply) {
+        if (!isAlive() || idx < 0 || idx >= Ui.DASH_ICON_KEYS.length) return;
+        dismissActiveDialog();
+        int activeIdx = (carouselFocusedIdx >= 0 && carouselFocusedIdx < Ui.DASH_ICON_KEYS.length)
+                ? carouselFocusedIdx
+                : iconIndexOf(Ui.getDashboardIcon(this));
+        boolean isSelected = (idx == activeIdx);
+        activeDialog = ui.showBadgeInspectDialog(
+                this,
+                previewIconBitmaps[idx],
+                Ui.DASH_ICON_CRAFTS[idx],
+                Ui.DASH_ICON_NAMES[idx],
+                Ui.DASH_ICON_LORES[idx],
+                isSelected,
+                onApply);
+    }
+
+    private void applyCarouselItemStyle(LinearLayout item, boolean selected) {
+        float r = dp(ui.coui ? 15 : 20);
         if (selected) {
-            item.setBackground(ui.roundRing(ui.accentSoft, r, dp(1.5f), ui.accent));
+            item.setBackground(ui.roundRing(ui.accentSoft, r, dp(1.6f), ui.accent));
         } else {
-            item.setBackground(ui.podBg(this, ui.coui ? 11 : 14));
+            item.setBackground(ui.podBg(this, ui.coui ? 15 : 20));
+        }
+    }
+
+    private void applySeriesChipStyle(TextView chip, boolean selected) {
+        int bg = selected ? ui.accentSoft : (ui.dark ? 0x16FFFFFF : 0x12161B2E);
+        int stroke = selected ? ui.accentBorder : 0;
+        chip.setBackground(ui.roundRing(bg, dp(99), stroke != 0 ? Math.max(1, dp(0.6f)) : 0, stroke));
+    }
+
+    /** 底部胶囊滑动进度指示条（随转盘滑动平滑映射当前位置）。 */
+    private static final class CarouselRailIndicator extends View {
+        private final Paint railPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float fraction = 0f;
+
+        CarouselRailIndicator(Context c, int railColor, int thumbColor) {
+            super(c);
+            railPaint.setStyle(Paint.Style.FILL);
+            railPaint.setColor(railColor);
+            thumbPaint.setStyle(Paint.Style.FILL);
+            thumbPaint.setColor(thumbColor);
+        }
+
+        void setFraction(float f) {
+            float cl = f < 0f ? 0f : (f > 1f ? 1f : f);
+            if (Math.abs(cl - this.fraction) > 0.002f) {
+                this.fraction = cl;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float r = h * 0.5f;
+            rect.set(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, r, r, railPaint);
+
+            float thumbW = Math.max(h * 2.2f, w * 0.34f);
+            float left = (w - thumbW) * fraction;
+            rect.set(left, 0f, left + thumbW, h);
+            canvas.drawRoundRect(rect, r, r, thumbPaint);
+        }
+    }
+
+    /**
+     * 方案 C 磁吸焦点转盘滚动容器：
+     * - 动态对称内边距确保第 1 枚至第 11 枚徽章均可精确停靠在容器几何中心（targetScrollX = idx * stepPx）；
+     * - 120fps 实时平滑插值中心放大（1.10x）与两侧柔化缩放（0.89x）及阴影高度；
+     * - 接管惯性 fling 与抬手归中，零回弹抖动，滑过中心线即触发细腻刻度微震并同步置顶预览台。
+     */
+    private static final class MagneticBadgeScrollView extends HorizontalScrollView {
+        private final LinearLayout trackRow;
+        private final LinearLayout[] items;
+        private final int itemW;
+        private final int stepPx;
+        private final int touchSlop;
+        private final CarouselListener listener;
+
+        private int currentIdx;
+        private boolean initialPositioned = false;
+        private boolean userDragging = false;
+        private boolean flungOnUp = false;
+        private float downX, downY;
+        private ValueAnimator snapAnimator;
+
+        MagneticBadgeScrollView(Context c, LinearLayout trackRow, LinearLayout[] items,
+                                int itemW, int itemGap, int initialIdx, CarouselListener listener) {
+            super(c);
+            this.trackRow = trackRow;
+            this.items = items;
+            this.itemW = itemW;
+            this.stepPx = Math.max(1, itemW + itemGap);
+            this.currentIdx = clampIndex(initialIdx);
+            this.listener = listener;
+            this.touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
+
+            setHorizontalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+            setHorizontalFadingEdgeEnabled(true);
+            setFadingEdgeLength(Ui.dp(c, 22));
+            setClipChildren(false);
+            setClipToPadding(false);
+            addView(trackRow, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        private int clampIndex(int idx) {
+            if (idx < 0) return 0;
+            if (idx >= items.length) return items.length - 1;
+            return idx;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            if (w > 0) {
+                int sidePad = Math.max(Ui.dp(getContext(), 10), (w - itemW) / 2);
+                int topPad = Ui.dp(getContext(), 10);
+                int botPad = Ui.dp(getContext(), 11);
+                if (trackRow.getPaddingLeft() != sidePad || trackRow.getPaddingRight() != sidePad) {
+                    trackRow.setPadding(sidePad, topPad, sidePad, botPad);
+                }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (!initialPositioned && (r - l) > 0) {
+                initialPositioned = true;
+                int targetX = currentIdx * stepPx;
+                scrollTo(targetX, 0);
+                applyTransformsAndNotify(targetX, false, false);
+            } else if (changed) {
+                applyTransformsAndNotify(getScrollX(), false, false);
+            }
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelSnapAnimator();
+                downX = ev.getX();
+                downY = ev.getY();
+                flungOnUp = false;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float dx = Math.abs(ev.getX() - downX);
+                float dy = Math.abs(ev.getY() - downY);
+                if (dx > touchSlop && dx > dy * 0.75f) {
+                    userDragging = true;
+                    ViewParent p = getParent();
+                    if (p != null) {
+                        p.requestDisallowInterceptTouchEvent(true);
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelSnapAnimator();
+                downX = ev.getX();
+                downY = ev.getY();
+                flungOnUp = false;
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float dx = Math.abs(ev.getX() - downX);
+                float dy = Math.abs(ev.getY() - downY);
+                if (dx > touchSlop && dx >= dy * 0.7f) {
+                    userDragging = true;
+                    ViewParent p = getParent();
+                    if (p != null) {
+                        p.requestDisallowInterceptTouchEvent(true);
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                flungOnUp = false;
+                boolean res = super.onTouchEvent(ev);
+                boolean wasUser = userDragging;
+                userDragging = false;
+                if (!flungOnUp) {
+                    int nearest = clampIndex(Math.round(getScrollX() / (float) stepPx));
+                    snapToIndex(nearest, true, wasUser);
+                }
+                return res;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        @Override
+        public void fling(int velocityX) {
+            flungOnUp = true;
+            float curStep = getScrollX() / (float) stepPx;
+            float deltaSteps = (velocityX * 0.155f) / (float) stepPx;
+            if (deltaSteps > 4.5f) deltaSteps = 4.5f;
+            if (deltaSteps < -4.5f) deltaSteps = -4.5f;
+            int target = clampIndex(Math.round(curStep + deltaSteps));
+            snapToIndex(target, true, true);
+        }
+
+        void snapToIndex(final int targetIdx, boolean animate, final boolean userInitiated) {
+            final int cleanIdx = clampIndex(targetIdx);
+            cancelSnapAnimator();
+            final int startX = getScrollX();
+            final int targetX = cleanIdx * stepPx;
+            if (!animate || Math.abs(targetX - startX) <= 1) {
+                scrollTo(targetX, 0);
+                currentIdx = cleanIdx;
+                applyTransformsAndNotify(targetX, true, userInitiated);
+                return;
+            }
+            long dur = Math.min(340L, Math.max(195L, 180L + Math.abs(targetX - startX) / 4L));
+            snapAnimator = ValueAnimator.ofInt(startX, targetX);
+            snapAnimator.setDuration(dur);
+            snapAnimator.setInterpolator(new DecelerateInterpolator(1.85f));
+            snapAnimator.addUpdateListener(a -> {
+                int x = (Integer) a.getAnimatedValue();
+                scrollTo(x, 0);
+            });
+            snapAnimator.addListener(new AnimatorListenerAdapter() {
+                private boolean cancelled = false;
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    cancelled = true;
+                }
+
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (!cancelled) {
+                        currentIdx = cleanIdx;
+                        applyTransformsAndNotify(targetX, true, userInitiated);
+                    }
+                }
+            });
+            snapAnimator.start();
+        }
+
+        @Override
+        protected float getLeftFadingEdgeStrength() {
+            int sx = getScrollX();
+            if (sx <= 0) return 0f;
+            int fade = Math.max(1, getHorizontalFadingEdgeLength());
+            return sx >= fade ? 1f : (sx / (float) fade);
+        }
+
+        @Override
+        protected float getRightFadingEdgeStrength() {
+            int maxScroll = Math.max(0, (items.length - 1) * stepPx);
+            int rem = maxScroll - getScrollX();
+            if (rem <= 0) return 0f;
+            int fade = Math.max(1, getHorizontalFadingEdgeLength());
+            return rem >= fade ? 1f : (rem / (float) fade);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            cancelSnapAnimator();
+            super.onDetachedFromWindow();
+        }
+
+        private void cancelSnapAnimator() {
+            if (snapAnimator != null) {
+                snapAnimator.cancel();
+                snapAnimator = null;
+            }
+        }
+
+        @Override
+        protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+            super.onScrollChanged(l, t, oldl, oldt);
+            boolean userAct = userDragging || (snapAnimator != null && snapAnimator.isRunning());
+            applyTransformsAndNotify(l, false, userAct);
+        }
+
+        private void applyTransformsAndNotify(int scrollX, boolean settled, boolean userInitiated) {
+            int n = items.length;
+            if (n == 0) return;
+
+            for (int i = 0; i < n; i++) {
+                View card = items[i];
+                if (card == null) continue;
+                float dist = Math.abs((scrollX - (i * stepPx)) / (float) stepPx);
+                float rawFocus = 1f - Math.min(1f, dist * 0.86f);
+                float focus = rawFocus * rawFocus * (3f - 2f * rawFocus);
+                float scale = 0.89f + 0.21f * focus;
+                float alpha = 0.70f + 0.30f * focus;
+                card.setScaleX(scale);
+                card.setScaleY(scale);
+                card.setAlpha(alpha);
+                if (Build.VERSION.SDK_INT >= 21) {
+                    card.setElevation(Ui.dp(getContext(), 0.8f + 4.8f * focus));
+                }
+            }
+
+            int nearest = clampIndex(Math.round(scrollX / (float) stepPx));
+            currentIdx = nearest;
+            if (listener != null) {
+                listener.onFocusChanged(nearest, settled, userInitiated);
+                int maxScroll = Math.max(1, (n - 1) * stepPx);
+                float frac = Math.min(1f, Math.max(0f, scrollX / (float) maxScroll));
+                listener.onScrollFraction(frac);
+            }
         }
     }
 
@@ -1333,11 +1823,11 @@ public class SettingsActivity extends Activity {
 
         FrameLayout expTop = new FrameLayout(this);
         this.stageExpTopHeader = expTop;
-        expTop.setMinimumHeight(dp(44));
+        expTop.setMinimumHeight(dp(46));
 
         stageExpIconView = new ImageView(this);
         stageExpIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int expIconPx = dp(44);
+        int expIconPx = dp(46);
         expTop.addView(stageExpIconView, new FrameLayout.LayoutParams(
                 expIconPx, expIconPx, Gravity.START | Gravity.CENTER_VERTICAL));
 
@@ -1490,7 +1980,7 @@ public class SettingsActivity extends Activity {
 
         stageCapIconView = new ImageView(this);
         stageCapIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int capIconPx = dp(21);
+        int capIconPx = dp(23);
         LinearLayout.LayoutParams cilp = new LinearLayout.LayoutParams(capIconPx, capIconPx);
         cilp.rightMargin = dp(7);
         stageMainPill.addView(stageCapIconView, cilp);
@@ -1524,7 +2014,7 @@ public class SettingsActivity extends Activity {
         stageSubPill.setBackground(ui.roundRing(0xE00A0C12, subPillPx / 2f, Math.max(1, dp(0.9f)), 0x2EFFFFFF));
         stageSubPillIconView = new ImageView(this);
         stageSubPillIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int subIconPx = dp(20);
+        int subIconPx = dp(22);
         stageSubPill.addView(stageSubPillIconView, new LinearLayout.LayoutParams(subIconPx, subIconPx));
         stageSubPill.setOnClickListener(expandFromCapsuleClick);
         LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(subPillPx, subPillPx);
@@ -1851,7 +2341,7 @@ public class SettingsActivity extends Activity {
         }
         int expPad = dp(13);
         int topW = Math.max(1, cardW - expPad * 2);
-        int minLeft = dp(44 + 8);
+        int minLeft = dp(46 + 8);
         int rightBtnW = (stageExpCompactStopBtn != null && stageExpCompactStopBtn.getVisibility() == View.VISIBLE)
                 ? (stageExpCompactStopBtn.getWidth() > 0 ? stageExpCompactStopBtn.getWidth() : dp(56))
                 : 0;
@@ -1908,8 +2398,10 @@ public class SettingsActivity extends Activity {
 
     private void refreshLivePreviewStage() {
         if (stageCapIconView == null) return;
-        String iconKey = Ui.getDashboardIcon(this);
-        int idx = iconIndexOf(iconKey);
+        int idx = (carouselFocusedIdx >= 0 && carouselFocusedIdx < Ui.DASH_ICON_KEYS.length)
+                ? carouselFocusedIdx
+                : iconIndexOf(Ui.getDashboardIcon(this));
+        String iconKey = Ui.DASH_ICON_KEYS[idx];
         Bitmap bmp = previewIconBitmaps[idx];
         int islandAccent = Icons.dashboardAccentColor(ui.accentKey);
         String cStyle = Ui.getCardStyle(this);
@@ -1917,6 +2409,10 @@ public class SettingsActivity extends Activity {
         boolean isMirror = "mirror".equals(cStyle);
         String styleDisplayName = isMirror ? "双栏大字卡" : (isDash ? "详情仪表盘" : "紧凑单行");
 
+        int orbInset = Icons.isEnamelBadgeKey(iconKey) ? 0 : dp(1f);
+        stageCapIconView.setPadding(orbInset, orbInset, orbInset, orbInset);
+        stageSubPillIconView.setPadding(orbInset, orbInset, orbInset, orbInset);
+        stageExpIconView.setPadding(orbInset, orbInset, orbInset, orbInset);
         stageCapIconView.setImageBitmap(bmp);
         stageSubPillIconView.setImageBitmap(bmp);
         stageExpIconView.setImageBitmap(bmp);
@@ -2031,7 +2527,7 @@ public class SettingsActivity extends Activity {
                     if (stageMainPill != null) {
                         stageMainPill.setPadding(dp(5.5f), dp(4.5f), dp(5.5f), dp(4.5f));
                     }
-                    float leftSpanPx = dp(28f) + stageCapLeftRate.getPaint().measureText(upDisp);
+                    float leftSpanPx = dp(30f) + stageCapLeftRate.getPaint().measureText(upDisp);
                     stageCapRightRate.setMinWidth(Math.round(leftSpanPx));
                     stageCapRightRate.setGravity(Gravity.CENTER);
                 }

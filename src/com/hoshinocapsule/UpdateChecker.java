@@ -33,6 +33,75 @@ final class UpdateChecker {
     private static final int MAX_JSON_ATTEMPTS = 2;
     static final String VERSION_URL = "https://stats.anrui33.cc.cd/update";
     static final String MSG_STAGED_SELF_UPDATE = "STAGED_ROOT_SELF_UPDATE";
+    static final String MSG_CANCELLED = "DOWNLOAD_CANCELLED";
+
+    static final class DownloadHandle {
+        private volatile boolean cancelled = false;
+        private volatile Thread workerThread;
+        private volatile HttpURLConnection activeConn;
+        private volatile File tempFile;
+
+        void attachThread(Thread t) {
+            this.workerThread = t;
+        }
+
+        void attachTempFile(File f) {
+            this.tempFile = f;
+        }
+
+        void attachConn(HttpURLConnection c) {
+            this.activeConn = c;
+            if (cancelled && c != null) {
+                disconnectAsync(c);
+            }
+        }
+
+        void clearConn() {
+            this.activeConn = null;
+        }
+
+        void cancel() {
+            if (cancelled) return;
+            cancelled = true;
+            HttpURLConnection c = activeConn;
+            if (c != null) {
+                disconnectAsync(c);
+            }
+            Thread t = workerThread;
+            if (t != null) {
+                try {
+                    t.interrupt();
+                } catch (Throwable ignored) {
+                }
+            }
+            final File f = tempFile;
+            if (f != null) {
+                Thread cleaner = new Thread(() -> {
+                    try {
+                        f.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }, "HoshiNoCapsule-clean-part");
+                cleaner.setDaemon(true);
+                cleaner.start();
+            }
+        }
+
+        boolean isCancelled() {
+            return cancelled;
+        }
+
+        private static void disconnectAsync(final HttpURLConnection c) {
+            Thread killer = new Thread(() -> {
+                try {
+                    c.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }, "HoshiNoCapsule-cancel-dl");
+            killer.setDaemon(true);
+            killer.start();
+        }
+    }
 
     private static final class FatalVerifyException extends Exception {
         FatalVerifyException(String msg) {
@@ -89,6 +158,48 @@ final class UpdateChecker {
         }
     }
 
+    /**
+     * 后台自动清理已覆盖安装完毕的残留缓存安装包（update.apk / update.apk.part）：
+     * - forceNow = true（刚完成静默自更新重启进入主页）：立即删除；
+     * - forceNow = false（常规启动）：解析缓存包 versionCode，若已安装（<= 当前版本）或超 30 分钟则安全清理，绝不误删系统安装器正在读取的新包。
+     */
+    static void cleanupInstalledCache(Context ctx, final boolean forceNow) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        WORK.execute(() -> {
+            try {
+                File cacheDir = app.getCacheDir();
+                if (cacheDir == null) return;
+                long nowMs = System.currentTimeMillis();
+
+                File part = new File(cacheDir, ApkProvider.APK_NAME + ".part");
+                if (part.exists() && (forceNow || (nowMs - part.lastModified() > 120_000L))) {
+                    part.delete();
+                }
+
+                File out = new File(cacheDir, ApkProvider.APK_NAME);
+                if (!out.exists()) return;
+                if (forceNow || (nowMs - out.lastModified() > 30L * 60_000L)) {
+                    out.delete();
+                    return;
+                }
+                PackageInfo archiveInfo = app.getPackageManager()
+                        .getPackageArchiveInfo(out.getAbsolutePath(), 0);
+                if (archiveInfo == null) {
+                    out.delete();
+                    return;
+                }
+                int archiveCode = Build.VERSION.SDK_INT >= 28
+                        ? (int) archiveInfo.getLongVersionCode()
+                        : archiveInfo.versionCode;
+                if (archiveCode <= currentVersionCode(app)) {
+                    out.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     /** 后台检查版本信息，结果在主线程回调。 */
     static void check(Context ctx, Callback cb) {
         if (VERSION_URL.contains("REPLACE_WITH_YOUR")) {
@@ -122,25 +233,36 @@ final class UpdateChecker {
         });
     }
 
-    /** 下载新版本 APK 到缓存（支持精确 Content-Length 百分比与最多 3 次断流自动重试），校验通过后启动安装。 */
-    static void download(Context ctx, Result cachedInfo, ProgressCallback progressCb, Callback cb) {
+    /** 下载新版本 APK 到缓存（支持精确百分比、随时取消下载与最多 3 次断流自动重试），校验通过后启动安装。 */
+    static DownloadHandle download(Context ctx, Result cachedInfo, ProgressCallback progressCb, Callback cb) {
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final Handler main = new Handler(Looper.getMainLooper());
+        final DownloadHandle handle = new DownloadHandle();
         WORK.execute(() -> {
+            handle.attachThread(Thread.currentThread());
             File tmp = new File(app.getCacheDir(), ApkProvider.APK_NAME + ".part");
             File out = new File(app.getCacheDir(), ApkProvider.APK_NAME);
+            handle.attachTempFile(tmp);
             try {
+                if (handle.isCancelled()) {
+                    postCancelled(main, cb);
+                    return;
+                }
                 postProgress(main, progressCb, 0L, -1L, "正在连接云更新服务器…");
                 String url = (cachedInfo != null && cachedInfo.url != null) ? cachedInfo.url : "";
                 String expectedSha = (cachedInfo != null && cachedInfo.sha256 != null) ? cachedInfo.sha256 : "";
                 int newCode = cachedInfo != null ? cachedInfo.versionCode : 0;
                 String newName = cachedInfo != null ? cachedInfo.versionName : "";
                 if (url.isEmpty()) {
-                    JSONObject obj = fetchUpdateJson();
+                    JSONObject obj = fetchUpdateJson(handle);
                     url = obj.optString("url", "").trim();
                     expectedSha = obj.optString("sha256", "").trim();
                     newCode = obj.optInt("versionCode", 0);
                     newName = obj.optString("versionName", String.valueOf(newCode));
+                }
+                if (handle.isCancelled()) {
+                    postCancelled(main, cb);
+                    return;
                 }
                 if (url.isEmpty()) {
                     throw new IllegalStateException("服务器版本清单缺少下载地址 url");
@@ -149,6 +271,9 @@ final class UpdateChecker {
                 Throwable lastErr = null;
                 long verifiedTotal = 0L;
                 for (int attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt++) {
+                    if (handle.isCancelled()) {
+                        break;
+                    }
                     HttpURLConnection conn = null;
                     try {
                         if (tmp.exists()) {
@@ -158,8 +283,15 @@ final class UpdateChecker {
                             postProgress(main, progressCb, 0L, -1L,
                                     "网络波动，正在自动重试（" + attempt + "/" + MAX_DOWNLOAD_ATTEMPTS + "）…");
                             Thread.sleep(450L * (attempt - 1));
+                            if (handle.isCancelled()) {
+                                break;
+                            }
                         }
                         conn = openGet(url, 15000, 45000);
+                        handle.attachConn(conn);
+                        if (handle.isCancelled()) {
+                            break;
+                        }
                         int status = conn.getResponseCode();
                         if (status != 200) {
                             if (status >= 400 && status < 500 && status != 408 && status != 429) {
@@ -182,6 +314,9 @@ final class UpdateChecker {
                             byte[] buf = new byte[8192];
                             int n;
                             while ((n = in.read(buf)) > 0) {
+                                if (handle.isCancelled()) {
+                                    break;
+                                }
                                 if (total < 4) {
                                     int copy = (int) Math.min(4 - total, n);
                                     System.arraycopy(buf, 0, header, (int) total, copy);
@@ -193,12 +328,20 @@ final class UpdateChecker {
                                 long now = SystemClock.elapsedRealtime();
                                 if (now - lastUiElapsed >= 45L || (contentLen > 0L && total >= contentLen)) {
                                     lastUiElapsed = now;
-                                    postProgress(main, progressCb, total, contentLen, null);
+                                    if (!handle.isCancelled()) {
+                                        postProgress(main, progressCb, total, contentLen, null);
+                                    }
                                 }
                             }
-                            fo.getFD().sync();
+                            if (!handle.isCancelled()) {
+                                fo.getFD().sync();
+                            }
                         }
 
+                        if (handle.isCancelled()) {
+                            tmp.delete();
+                            break;
+                        }
                         if (contentLen > 0L && total != contentLen) {
                             tmp.delete();
                             throw new IllegalStateException("连接中断，文件未完整下载");
@@ -214,6 +357,12 @@ final class UpdateChecker {
                             tmp.delete();
                             throw new FatalVerifyException("APK SHA-256 校验不一致，已拦截安装");
                         }
+                        PackageInfo pkgCheck = app.getPackageManager()
+                                .getPackageArchiveInfo(tmp.getAbsolutePath(), 0);
+                        if (pkgCheck == null || !IslandModule.PACKAGE.equals(pkgCheck.packageName)) {
+                            tmp.delete();
+                            throw new FatalVerifyException("下载的安装包包名校验异常，已拦截安装");
+                        }
 
                         verifiedTotal = total;
                         lastErr = null;
@@ -221,15 +370,28 @@ final class UpdateChecker {
                     } catch (FatalVerifyException fatal) {
                         throw fatal;
                     } catch (Throwable attemptErr) {
+                        if (handle.isCancelled()) {
+                            tmp.delete();
+                            break;
+                        }
                         lastErr = attemptErr;
                         Log.i(TAG, "download attempt " + attempt + " failed: " + attemptErr);
                     } finally {
+                        handle.clearConn();
                         if (conn != null) {
-                            conn.disconnect();
+                            try {
+                                conn.disconnect();
+                            } catch (Throwable ignored) {
+                            }
                         }
                     }
                 }
 
+                if (handle.isCancelled()) {
+                    tmp.delete();
+                    postCancelled(main, cb);
+                    return;
+                }
                 if (lastErr != null) {
                     throw lastErr;
                 }
@@ -238,17 +400,36 @@ final class UpdateChecker {
                 if (!tmp.renameTo(out)) {
                     throw new IllegalStateException("写入更新缓存文件失败");
                 }
+                if (handle.isCancelled()) {
+                    out.delete();
+                    postCancelled(main, cb);
+                    return;
+                }
 
                 postProgress(main, progressCb, verifiedTotal, verifiedTotal, "校验通过，正在启动安装…");
                 install(app, out, newCode, newName, main, cb);
             } catch (Throwable t) {
                 tmp.delete();
+                if (handle.isCancelled()) {
+                    postCancelled(main, cb);
+                    return;
+                }
                 final Result err = new Result("更新失败：" + t.getMessage(), false, 0, "", "", "", "");
                 main.post(() -> {
                     if (cb != null) cb.onResult(err);
                 });
+            } finally {
+                Thread.interrupted();
+                handle.attachThread(null);
             }
         });
+        return handle;
+    }
+
+    private static void postCancelled(Handler main, final Callback cb) {
+        if (cb == null) return;
+        final Result cancelledRes = new Result(MSG_CANCELLED, false, 0, "", "", "", "");
+        main.post(() -> cb.onResult(cancelledRes));
     }
 
     private static void postProgress(Handler main, final ProgressCallback cb,
@@ -258,14 +439,24 @@ final class UpdateChecker {
     }
 
     private static JSONObject fetchUpdateJson() throws Exception {
+        return fetchUpdateJson(null);
+    }
+
+    private static JSONObject fetchUpdateJson(DownloadHandle handle) throws Exception {
         Exception lastErr = null;
         for (int attempt = 1; attempt <= MAX_JSON_ATTEMPTS; attempt++) {
+            if (handle != null && handle.isCancelled()) {
+                throw new InterruptedException("已取消下载");
+            }
             HttpURLConnection conn = null;
             try {
                 if (attempt > 1) {
                     Thread.sleep(300L);
                 }
                 conn = openGet(VERSION_URL, 8000, 8000);
+                if (handle != null) {
+                    handle.attachConn(conn);
+                }
                 int code = conn.getResponseCode();
                 if (code != 200) {
                     throw new IllegalStateException("服务器返回 HTTP " + code);
@@ -283,7 +474,13 @@ final class UpdateChecker {
             } catch (Exception e) {
                 lastErr = e;
             } finally {
-                if (conn != null) conn.disconnect();
+                if (handle != null) handle.clearConn();
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
         throw lastErr != null ? lastErr : new IllegalStateException("获取更新信息失败");
@@ -350,6 +547,8 @@ final class UpdateChecker {
                         + "if [ $CODE -eq 0 ]; then "
                         + "sleep 0.45; "
                         + "am start -n " + IslandModule.PACKAGE + "/.MainActivity --ez just_updated true >/dev/null 2>&1; "
+                        + "else "
+                        + "am start -f 0x30000000 -n " + IslandModule.PACKAGE + "/.MainActivity --ez root_install_failed true >/dev/null 2>&1; "
                         + "fi"
                         + "' >/dev/null 2>&1 </dev/null &)";
         try {

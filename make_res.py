@@ -137,8 +137,25 @@ def make_icons():
         print("icon", rel, px)
 
 
+def copy_badge_assets():
+    b_src = os.path.join(ROOT, "assets", "badges")
+    if not os.path.isdir(b_src):
+        return
+    b_dst = os.path.join(RES_DIR, "assets", "badges")
+    os.makedirs(b_dst, exist_ok=True)
+    for fn in sorted(os.listdir(b_src)):
+        if fn.endswith((".webp", ".png")):
+            src_fp = os.path.join(b_src, fn)
+            dst_fp = os.path.join(b_dst, fn)
+            with open(src_fp, "rb") as fi, open(dst_fp, "wb") as fo:
+                data = fi.read()
+                fo.write(data)
+            print("badge", f"assets/badges/{fn}", len(data))
+
+
 def main():
     make_icons()
+    copy_badge_assets()
     table = build_table()
     with open(ARSC, "wb") as f:
         f.write(table)
