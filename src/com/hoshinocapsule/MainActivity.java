@@ -97,6 +97,10 @@ public class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
+            if (!IpcAuth.verifyCaller(this, context != null ? context : MainActivity.this,
+                    intent, IslandModule.FLCLASH, IslandModule.SYSTEMUI)) {
+                return;
+            }
             int sys = intent.getIntExtra("sysui", -1);
             if (sys == 0 || sys == 1) {
                 freshSysUiReply = true;
@@ -318,6 +322,7 @@ public class MainActivity extends Activity {
             if (includeIslandPrefs) {
                 Ui.attachIslandConfigExtras(this, query, Ui.getConfigTimestamp(this));
             }
+            IpcAuth.attachCallerToken(this, query);
             sendBroadcast(query);
         } catch (Throwable ignored) {
         }

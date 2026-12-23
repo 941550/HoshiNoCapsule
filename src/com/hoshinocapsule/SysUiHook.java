@@ -227,6 +227,7 @@ final class SysUiHook {
             cfg.putExtra(KEY_ACCENT, cachedAccent);
             cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
             cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
+            IpcAuth.attachCallerToken(ctx, cfg);
             ctx.sendBroadcast(cfg);
             module.log(4, IslandModule.TAG, "sysui relayed cached config to FlClash ts=" + cachedConfigTs);
         } catch (Throwable t) {
@@ -245,8 +246,12 @@ final class SysUiHook {
                 public void onReceive(Context context, Intent intent) {
                     if (intent == null) return;
                     try {
+                        Context verifyCtx = context != null ? context : ctx;
                         String action = intent.getAction();
                         if (IslandModule.ACTION_RELAY_STOP.equals(action)) {
+                            if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.FLCLASH)) {
+                                return;
+                            }
                             long now = SystemClock.elapsedRealtime();
                             if (now - lastRelayElapsed < 600L) {
                                 return;
@@ -255,14 +260,24 @@ final class SysUiHook {
                             ctx.startActivity(buildStopIntent());
                             module.log(4, IslandModule.TAG, "sysui relayed stop action");
                         } else if (IslandModule.ACTION_CONFIG.equals(action)) {
+                            if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.PACKAGE)) {
+                                return;
+                            }
                             updateRelayCacheFromIntent(ctx, intent);
                         } else if (IslandModule.ACTION_SYNC_REQ.equals(action)) {
+                            if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.FLCLASH)) {
+                                return;
+                            }
                             pushCachedConfigToFlClash(ctx, module);
                         } else if (IslandModule.ACTION_QUERY.equals(action)) {
+                            if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.PACKAGE)) {
+                                return;
+                            }
                             updateRelayCacheFromIntent(ctx, intent);
                             Intent out = new Intent(IslandModule.ACTION_STATUS);
                             out.setPackage(IslandModule.PACKAGE);
                             out.putExtra("sysui", 1);
+                            IpcAuth.attachCallerToken(ctx, out);
                             ctx.sendBroadcast(out);
                         }
                     } catch (Throwable t) {

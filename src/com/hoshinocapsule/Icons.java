@@ -23,7 +23,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 图标与重工掐丝珐琅徽章加载库（v52）：
+ * 图标与重工掐丝珐琅徽章加载库（v53）：
  * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb）
  * - 星河岛胶囊与展开大卡片五款全透明异形镂空重工掐丝珐琅徽章（云鹤衔星 crane / 九尾星狐 fox / 沧溟云龙 loong / 琉璃灵蝶 butterfly / 金鸾流火 phoenix）
  *   支持模块本进程 AssetManager、LSPosed ClassLoader 资源流与模块 APK 路径 ZipFile 三重跨进程零失败解码缓存

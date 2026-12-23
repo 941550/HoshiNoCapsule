@@ -507,6 +507,7 @@ final class Ui {
             Intent i = new Intent(IslandModule.ACTION_CONFIG);
             i.setPackage(pkg);
             attachIslandConfigExtras(c, i, ts);
+            IpcAuth.attachCallerToken(c, i);
             c.sendBroadcast(i);
         } catch (Throwable ignored) {
         }
@@ -769,7 +770,11 @@ final class Ui {
             if (!powerReceiverRegistered && Build.VERSION.SDK_INT >= 21) {
                 try {
                     IntentFilter f = new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
-                    getContext().registerReceiver(powerSaveReceiver, f);
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        getContext().registerReceiver(powerSaveReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+                    } else {
+                        getContext().registerReceiver(powerSaveReceiver, f);
+                    }
                     powerReceiverRegistered = true;
                 } catch (Throwable ignored) {
                 }

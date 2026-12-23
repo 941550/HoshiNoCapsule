@@ -299,6 +299,7 @@ final class Bridge {
         try {
             Intent req = new Intent(IslandModule.ACTION_SYNC_REQ);
             req.setPackage(IslandModule.SYSTEMUI);
+            IpcAuth.attachCallerToken(ctx, req);
             ctx.sendBroadcast(req);
         } catch (Throwable ignored) {
         }
@@ -973,7 +974,8 @@ final class Bridge {
         Context ctx = appCtx;
         if (ctx == null) return;
         try {
-            BroadcastReceiver receiver = new BroadcastReceiver() {
+            // 1. 系统亮灭屏与字号配置变更广播：使用 RECEIVER_NOT_EXPORTED 隔离外部应用
+            BroadcastReceiver sysReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (intent == null) return;
@@ -986,9 +988,7 @@ final class Bridge {
                             pushedSignature = null;
                             publish();
                         }
-                        return;
-                    }
-                    if (Intent.ACTION_CONFIGURATION_CHANGED.equals(action)) {
+                    } else if (Intent.ACTION_CONFIGURATION_CHANGED.equals(action)) {
                         WORK.execute(() -> {
                             cachedCapPxSize = -1f;
                             cachedTitlePxSize = -1f;
@@ -999,9 +999,7 @@ final class Bridge {
                                 publishNow();
                             }
                         });
-                        return;
-                    }
-                    if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                    } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
                         pendingSleepHold = false;
                         screenInteractive = true;
                         long nowOn = SystemClock.elapsedRealtime();
@@ -1014,12 +1012,41 @@ final class Bridge {
                             maybeAutoReconnect(nowOn, false);
                             publish();
                         }
+                    }
+                }
+            };
+            IntentFilter sysFilter = new IntentFilter();
+            sysFilter.addAction(Intent.ACTION_SCREEN_OFF);
+            sysFilter.addAction(Intent.ACTION_SCREEN_ON);
+            sysFilter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(sysReceiver, sysFilter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                ctx.registerReceiver(sysReceiver, sysFilter);
+            }
+
+            // 2. 跨进程模块配置与状态订阅接收器：严格校验发送方 PendingIntent 内核凭据与 UID 白名单
+            BroadcastReceiver ipcReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    Context verifyCtx = context != null ? context : ctx;
+                    String action = intent.getAction();
+                    if (IslandModule.ACTION_CONFIG.equals(action)) {
+                        if (!IpcAuth.verifyCaller(this, verifyCtx, intent,
+                                IslandModule.PACKAGE, IslandModule.SYSTEMUI)) {
+                            return;
+                        }
+                        applyConfigBundle(intent);
+                        return;
+                    }
+                    if (!IslandModule.ACTION_QUERY.equals(action)) {
+                        return;
+                    }
+                    if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.PACKAGE)) {
                         return;
                     }
                     applyConfigBundle(intent);
-                    if (IslandModule.ACTION_CONFIG.equals(action)) {
-                        return;
-                    }
                     boolean subscribe = intent.getBooleanExtra("subscribe", true);
                     if (!subscribe) {
                         uiSubscribedUntilElapsed = 0L;
@@ -1038,18 +1065,15 @@ final class Bridge {
                     reportStatus(currentStateName(), proxyRunning ? lastText : "", proxyRunning, true);
                 }
             };
-            IntentFilter filter = new IntentFilter();
-            filter.addAction(IslandModule.ACTION_QUERY);
-            filter.addAction(IslandModule.ACTION_CONFIG);
-            filter.addAction(Intent.ACTION_SCREEN_OFF);
-            filter.addAction(Intent.ACTION_SCREEN_ON);
-            filter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+            IntentFilter ipcFilter = new IntentFilter();
+            ipcFilter.addAction(IslandModule.ACTION_QUERY);
+            ipcFilter.addAction(IslandModule.ACTION_CONFIG);
             if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                ctx.registerReceiver(ipcReceiver, ipcFilter, Context.RECEIVER_EXPORTED);
             } else {
-                ctx.registerReceiver(receiver, filter);
+                ctx.registerReceiver(ipcReceiver, ipcFilter);
             }
-            log("status, config & screen state receiver registered");
+            log("authenticated ipc & non-exported system receivers registered");
         } catch (Throwable t) {
             log("status receiver failed: " + t);
         }
@@ -1223,6 +1247,7 @@ final class Bridge {
                     i.putExtra("action_label", lastActionLabel);
                 }
             }
+            IpcAuth.attachCallerToken(ctx, i);
             ctx.sendBroadcast(i);
         } catch (Throwable t) {
             log("reportStatus failed: " + t);
@@ -1505,6 +1530,7 @@ final class Bridge {
         try {
             Intent i = new Intent(IslandModule.ACTION_RELAY_STOP);
             i.setPackage(IslandModule.SYSTEMUI);
+            IpcAuth.attachCallerToken(ctx, i);
             ctx.sendBroadcast(i);
             return true;
         } catch (Throwable t) {

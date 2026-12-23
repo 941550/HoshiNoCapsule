@@ -173,6 +173,7 @@ def build_manifest_tree(ver_code, ver_name):
     queries = Node("queries", [], [
         Node("package", [str_attr("name", "com.astraflow.tool")]),
         Node("package", [str_attr("name", "com.follow.clash")]),
+        Node("package", [str_attr("name", "com.android.systemui")]),
     ])
     manifest = Node("manifest", [
         int_attr("versionCode", ver_code),

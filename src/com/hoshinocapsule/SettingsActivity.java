@@ -58,6 +58,8 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v53", "跨进程广播身份鉴权 & 接收器权限收紧",
+                    "收紧跨进程广播安全边界：系统亮灭屏与字号配置广播迁移至 RECEIVER_NOT_EXPORTED 非导出隔离接收器；SystemUI、FlClash 与模块主界面之间的全部跨进程定向广播均新增基于系统 ActivityManagerService 不可伪造 PendingIntent 凭据与 UID 白名单的双向发送方身份校验（Android 14+ 叠加 getSentFromPackage / getSentFromUid 原生核验），彻底阻断同设备其他应用伪造广播篡改配置或误触发暂停代理。"},
             {"v52", "纯离线零权限纯净版",
                     "彻底移除云端更新组件与全部权限声明，全包实现零权限申请、零网络代码 100% 纯本地离线运行。"},
             {"v51", "透明渐隐边缘 & 跨线程竞态与字号自适应修复",
@@ -164,6 +166,10 @@ public class SettingsActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
+            if (!IpcAuth.verifyCaller(this, context != null ? context : SettingsActivity.this,
+                    intent, IslandModule.FLCLASH, IslandModule.SYSTEMUI)) {
+                return;
+            }
             if (!intent.hasExtra("running")
                     && intent.getStringExtra("state") == null
                     && intent.getStringExtra("text") == null) {
@@ -302,6 +308,7 @@ public class SettingsActivity extends Activity {
             if (subscribe) {
                 Ui.attachIslandConfigExtras(this, query, Ui.getConfigTimestamp(this));
             }
+            IpcAuth.attachCallerToken(this, query);
             sendBroadcast(query);
         } catch (Throwable ignored) {
         }

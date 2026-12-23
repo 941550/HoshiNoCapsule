@@ -1,6 +1,6 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v52-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v53-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Offline](https://img.shields.io/badge/Network%20%26%20Permissions-Zero%20(零权限纯离线)-2E9E5B?style=flat-square)](#隐私与零权限说明)
@@ -32,7 +32,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-52.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-53.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -42,13 +42,14 @@
 ## 隐私与零权限说明
 
 - **全包零权限申请（Zero Permissions）**：`AndroidManifest.xml` 不声明 `android.permission.INTERNET`、`REQUEST_INSTALL_PACKAGES` 或任何敏感权限。
-- **100% 纯本地离线运行**：全包（含 UI 进程及注入 `SystemUI`、`FlClash` 的 Hook 逻辑）不含任何联网请求、远程热更新或第三方遥测统计代码，所有数据交换均通过本地广播与星河岛原生 Binder IPC 完成。
+- **100% 纯本地离线运行 & 跨进程广播双向身份强校验**：全包不含任何联网请求、远程热更新或遥测统计代码；系统事件接收器均采用 `RECEIVER_NOT_EXPORTED` 非导出隔离，模块、`SystemUI` 与 `FlClash` 之间的跨进程定向广播均通过 `IpcAuth` 强制校验系统 `PendingIntent` 创建者包名/UID 白名单（Android 14+ 叠加 `getSentFromPackage` / `getSentFromUid`），彻底杜绝第三方应用伪造广播。
 
 ## 工作原理与目录结构
 
 | 路径 | 说明 |
 | --- | --- |
 | `src/com/hoshinocapsule/IslandModule.java` | LSPosed 模块入口（libxposed API 102），统一维护常量与版本号 |
+| `src/com/hoshinocapsule/IpcAuth.java` | 跨进程广播发送方强身份鉴权：基于系统 AMS 签发的 `PendingIntent` 创建者包名/UID 白名单与 Android 14+ `getSentFromPackage` 双重防伪造核验 |
 | `src/com/hoshinocapsule/SysUiHook.java` | `SystemUI` 进程：无损放行星河岛投送权限、代发后台静默暂停动作，并常驻缓存中转最新外观配置 |
 | `src/com/hoshinocapsule/FlClashHook.java` | `FlClash` 进程：精准追踪前台通知服务启动、停止与 `onDestroy` 销毁兜底 |
 | `src/com/hoshinocapsule/Bridge.java` | 星河岛会话投送、胶囊真像素平衡与高速主题色点亮、整卡宽度绝对居中与百分比定位、息屏休眠与入口短路省电 |
@@ -63,11 +64,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-52.apk
+# 编译产物：HoshiNoCapsule-53.apk
 ```
 
 ## 近期更新日志
 
+- **v53**：新增跨进程广播发送方强身份鉴权组件（`IpcAuth`），对 `SystemUI`、`FlClash` 与模块之间的 `ACTION_CONFIG` / `ACTION_QUERY` / `ACTION_SYNC_REQ` / `ACTION_RELAY_STOP` / `ACTION_STATUS` 实施基于系统 `PendingIntent` 创建者包名与真实 UID 白名单（及 Android 14+ `getSentFromPackage` / `getSentFromUid`）的严格核验，并将系统亮灭屏、字号变更与省电广播全部收紧为 `RECEIVER_NOT_EXPORTED` 非导出隔离，彻底阻断其他应用伪造广播篡改配置或触发暂停代理。
 - **v52**：彻底移除云更新模块、`ApkProvider` 以及 `INTERNET` / `REQUEST_INSTALL_PACKAGES` 权限，全包实现**零权限申请、零网络代码 100% 纯本地离线运行**。
 - **v51**：磁吸徽章转盘两侧升级为原生硬件级 Alpha 透明渐隐裁切（切换任意主题色均零色差块），修复滑动未停稳切换外观时徽章回跳；将星河岛状态回调统一串行化至工作线程并在 `NOT_CONNECTED` 时自动复位重连；新增系统字体与显示大小调整后自动重新计算胶囊挖孔对称与卡片 `50.00%` 居中留白；优化大字号下首页主卡双胶囊弹性防挤压排版；修复 Root 静默自更新 8 秒兜底过早误弹系统安装器的问题并增加下载包名校验。
 - **v50**：徽章选择器全新升级为 **11 款全系徽章「磁吸焦点转盘」**（左右滑动居中自动放大、刻度微震滑到即选，支持长按或点「放大鉴赏」查看高清微雕大图），新增全透明异形镂空重工掐丝珐琅工艺的 **「云鹤衔星」「九尾星狐」「沧溟云龙」「琉璃灵蝶」「金鸾流火」** 五款精雕徽章，同时完整保留随主题色实时换肤的 **「星轨脉冲」「星芒灵猫」「跃迁星漩」「花火狐面」「幻星团子」** 五款经典徽章与原生图标（共 11 款）；桌面首页节点胶囊同步点缀当前徽章；修复锁屏撞上限流导致 25 秒后掉岛的竞态隐患，新增星流宿主重启断线自动重连自愈、退后台零延迟退订广播、返回首页零闪烁、快捷重启 Root 退出码校验以及云更新取消下载与残留缓存包自动清理。
