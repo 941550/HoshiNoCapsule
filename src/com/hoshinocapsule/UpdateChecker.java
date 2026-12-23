@@ -24,13 +24,21 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 /**
- * 云更新：采用标准 JSONObject 解析更新清单，支持实时字节级下载进度回调、更新日志（notes）、
- * SHA-256 完整性校验、原子临时文件写入，以及独立后台守护式 Root 静默自更新。
+ * 云更新：采用标准 JSONObject 解析更新清单，支持 Accept-Encoding: identity 精确总字节数与实时百分比进度、
+ * 3 次断流自动重连、更新日志（notes）、SHA-256 完整性校验、原子临时文件写入及独立后台守护式 Root 静默自更新。
  */
 final class UpdateChecker {
     private static final String TAG = IslandModule.TAG;
+    private static final int MAX_DOWNLOAD_ATTEMPTS = 3;
+    private static final int MAX_JSON_ATTEMPTS = 2;
     static final String VERSION_URL = "https://stats.anrui33.cc.cd/update";
     static final String MSG_STAGED_SELF_UPDATE = "STAGED_ROOT_SELF_UPDATE";
+
+    private static final class FatalVerifyException extends Exception {
+        FatalVerifyException(String msg) {
+            super(msg);
+        }
+    }
 
     static final class Result {
         final String message;
@@ -114,12 +122,11 @@ final class UpdateChecker {
         });
     }
 
-    /** 下载新版本 APK 到缓存（实时回传下载进度），校验 ZIP 头与 SHA-256 后优先尝试脱离进程式 Root 静默自更新。 */
+    /** 下载新版本 APK 到缓存（支持精确 Content-Length 百分比与最多 3 次断流自动重试），校验通过后启动安装。 */
     static void download(Context ctx, Result cachedInfo, ProgressCallback progressCb, Callback cb) {
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final Handler main = new Handler(Looper.getMainLooper());
         WORK.execute(() -> {
-            HttpURLConnection conn = null;
             File tmp = new File(app.getCacheDir(), ApkProvider.APK_NAME + ".part");
             File out = new File(app.getCacheDir(), ApkProvider.APK_NAME);
             try {
@@ -139,53 +146,92 @@ final class UpdateChecker {
                     throw new IllegalStateException("服务器版本清单缺少下载地址 url");
                 }
 
-                conn = openGet(url, 15000, 45000);
-                int status = conn.getResponseCode();
-                if (status != 200) {
-                    throw new IllegalStateException("下载失败（HTTP " + status + "）");
-                }
-
-                final long contentLen = Build.VERSION.SDK_INT >= 24
-                        ? conn.getContentLengthLong()
-                        : (long) conn.getContentLength();
-                postProgress(main, progressCb, 0L, contentLen, null);
-
-                MessageDigest md = MessageDigest.getInstance("SHA-256");
-                long total = 0L;
-                long lastUiElapsed = 0L;
-                byte[] header = new byte[4];
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream fo = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        if (total < 4) {
-                            int copy = (int) Math.min(4 - total, n);
-                            System.arraycopy(buf, 0, header, (int) total, copy);
+                Throwable lastErr = null;
+                long verifiedTotal = 0L;
+                for (int attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        if (tmp.exists()) {
+                            tmp.delete();
                         }
-                        fo.write(buf, 0, n);
-                        md.update(buf, 0, n);
-                        total += n;
+                        if (attempt > 1) {
+                            postProgress(main, progressCb, 0L, -1L,
+                                    "网络波动，正在自动重试（" + attempt + "/" + MAX_DOWNLOAD_ATTEMPTS + "）…");
+                            Thread.sleep(450L * (attempt - 1));
+                        }
+                        conn = openGet(url, 15000, 45000);
+                        int status = conn.getResponseCode();
+                        if (status != 200) {
+                            if (status >= 400 && status < 500 && status != 408 && status != 429) {
+                                throw new FatalVerifyException("下载失败（HTTP " + status + "）");
+                            }
+                            throw new IllegalStateException("下载失败（HTTP " + status + "）");
+                        }
 
-                        long now = SystemClock.elapsedRealtime();
-                        if (now - lastUiElapsed >= 45L || (contentLen > 0L && total >= contentLen)) {
-                            lastUiElapsed = now;
-                            postProgress(main, progressCb, total, contentLen, null);
+                        final long contentLen = Build.VERSION.SDK_INT >= 24
+                                ? conn.getContentLengthLong()
+                                : (long) conn.getContentLength();
+                        postProgress(main, progressCb, 0L, contentLen, null);
+
+                        MessageDigest md = MessageDigest.getInstance("SHA-256");
+                        long total = 0L;
+                        long lastUiElapsed = 0L;
+                        byte[] header = new byte[4];
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream fo = new FileOutputStream(tmp)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                if (total < 4) {
+                                    int copy = (int) Math.min(4 - total, n);
+                                    System.arraycopy(buf, 0, header, (int) total, copy);
+                                }
+                                fo.write(buf, 0, n);
+                                md.update(buf, 0, n);
+                                total += n;
+
+                                long now = SystemClock.elapsedRealtime();
+                                if (now - lastUiElapsed >= 45L || (contentLen > 0L && total >= contentLen)) {
+                                    lastUiElapsed = now;
+                                    postProgress(main, progressCb, total, contentLen, null);
+                                }
+                            }
+                            fo.getFD().sync();
+                        }
+
+                        if (contentLen > 0L && total != contentLen) {
+                            tmp.delete();
+                            throw new IllegalStateException("连接中断，文件未完整下载");
+                        }
+                        if (total < 1024 || header[0] != 'P' || header[1] != 'K') {
+                            tmp.delete();
+                            throw new IllegalStateException("下载的文件不是有效的 APK 安装包");
+                        }
+
+                        postProgress(main, progressCb, total, total, "正在校验 SHA-256 完整性…");
+                        String actualSha = toHex(md.digest());
+                        if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
+                            tmp.delete();
+                            throw new FatalVerifyException("APK SHA-256 校验不一致，已拦截安装");
+                        }
+
+                        verifiedTotal = total;
+                        lastErr = null;
+                        break;
+                    } catch (FatalVerifyException fatal) {
+                        throw fatal;
+                    } catch (Throwable attemptErr) {
+                        lastErr = attemptErr;
+                        Log.i(TAG, "download attempt " + attempt + " failed: " + attemptErr);
+                    } finally {
+                        if (conn != null) {
+                            conn.disconnect();
                         }
                     }
-                    fo.getFD().sync();
                 }
 
-                if (total < 1024 || header[0] != 'P' || header[1] != 'K') {
-                    tmp.delete();
-                    throw new IllegalStateException("下载的文件不是有效的 APK 安装包");
-                }
-
-                postProgress(main, progressCb, total, total, "正在校验 SHA-256 完整性…");
-                String actualSha = toHex(md.digest());
-                if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
-                    tmp.delete();
-                    throw new IllegalStateException("APK SHA-256 校验不一致，已拦截安装");
+                if (lastErr != null) {
+                    throw lastErr;
                 }
 
                 if (out.exists()) out.delete();
@@ -193,7 +239,7 @@ final class UpdateChecker {
                     throw new IllegalStateException("写入更新缓存文件失败");
                 }
 
-                postProgress(main, progressCb, total, total, "校验通过，正在启动安装…");
+                postProgress(main, progressCb, verifiedTotal, verifiedTotal, "校验通过，正在启动安装…");
                 install(app, out, newCode, newName, main, cb);
             } catch (Throwable t) {
                 tmp.delete();
@@ -201,8 +247,6 @@ final class UpdateChecker {
                 main.post(() -> {
                     if (cb != null) cb.onResult(err);
                 });
-            } finally {
-                if (conn != null) conn.disconnect();
             }
         });
     }
@@ -214,26 +258,35 @@ final class UpdateChecker {
     }
 
     private static JSONObject fetchUpdateJson() throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            conn = openGet(VERSION_URL, 8000, 8000);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                throw new IllegalStateException("服务器返回 HTTP " + code);
-            }
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            try (InputStream in = conn.getInputStream()) {
-                byte[] buf = new byte[2048];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    bos.write(buf, 0, n);
+        Exception lastErr = null;
+        for (int attempt = 1; attempt <= MAX_JSON_ATTEMPTS; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                if (attempt > 1) {
+                    Thread.sleep(300L);
                 }
+                conn = openGet(VERSION_URL, 8000, 8000);
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    throw new IllegalStateException("服务器返回 HTTP " + code);
+                }
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] buf = new byte[2048];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                }
+                String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                return new JSONObject(body);
+            } catch (Exception e) {
+                lastErr = e;
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-            String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            return new JSONObject(body);
-        } finally {
-            if (conn != null) conn.disconnect();
         }
+        throw lastErr != null ? lastErr : new IllegalStateException("获取更新信息失败");
     }
 
     private static HttpURLConnection openGet(String url, int connectTimeout, int readTimeout) throws Exception {
@@ -243,6 +296,7 @@ final class UpdateChecker {
         conn.setReadTimeout(readTimeout);
         conn.setRequestProperty("User-Agent", "HoshiNoCapsule/" + IslandModule.VERSION_NAME);
         conn.setRequestProperty("Accept", "application/json, application/octet-stream, */*");
+        conn.setRequestProperty("Accept-Encoding", "identity");
         return conn;
     }
 

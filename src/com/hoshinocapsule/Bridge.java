@@ -34,6 +34,8 @@ import com.astraisland.sdk.IslandCard;
 import com.astraisland.sdk.IslandClient;
 import com.astraisland.sdk.IslandImage;
 import com.astraisland.sdk.IslandResult;
+import com.astraisland.sdk.MirrorCard;
+import com.astraisland.sdk.MirrorSide;
 import com.astraisland.sdk.Outro;
 import com.astraisland.sdk.Priority;
 import com.astraisland.sdk.TextButton;
@@ -64,6 +66,7 @@ final class Bridge {
     private static final String BRIDGE_PREFS = "hoshi_capsule_bridge";
     private static final String KEY_CONFIG_TS = "config_ts";
     private static final String KEY_CAPSULE_MODE = "capsule_mode";
+    private static final String KEY_CAPSULE_ALIGN = "capsule_align";
     private static final String KEY_CARD_STYLE = "card_style";
     private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
@@ -107,6 +110,7 @@ final class Bridge {
     private static final Paint TITLE_PAINT = createMeasurePaint(true);
     private static final Paint SUB_PAINT = createMeasurePaint(false);
     private static final int[] SPACE_COUNTS_BUF = new int[3];
+    private static final int[] SPACE_COUNTS_BUF_2 = new int[3];
 
     private static float cachedCapPxSize = -1f;
     private static float cachedCapFigW, cachedCapSpW, cachedCapHairW;
@@ -132,11 +136,13 @@ final class Bridge {
     private static volatile long localConfigTs = 0L;
     /** 胶囊显示模式："both"（上传+下载，默认）、"down"（仅下载）、"up"（仅上传）。 */
     private static volatile String capsuleMode = "both";
-    /** 展开卡片样式："compact"（紧凑单行，默认）、"dashboard"（详情仪表盘大卡）。 */
+    /** 双速率胶囊右侧对齐模式："balanced"（挖孔对称居中，默认）、"compact"（紧凑贴边）。 */
+    private static volatile String capsuleAlign = "balanced";
+    /** 展开卡片样式："compact"（紧凑单行，默认）、"dashboard"（详情仪表盘大卡）、"mirror"（双栏大字卡）。 */
     private static volatile String cardStyle = "compact";
     /** 仪表盘数据项："all"（上传+下载+CPU+内存，默认）、"both"（上传+下载）。 */
     private static volatile String dashboardMetrics = "all";
-    /** 胶囊与展开卡片统一图标："star" / "flow" / "neko" / "vortex" / "app"。 */
+    /** 胶囊与展开卡片统一图标："star" / "neko" / "vortex" / "kitsune" / "dango" / "app"。 */
     private static volatile String dashboardIcon = "star";
     /** 当前主题色："blue" / "violet" / "cyan" / "pink"。 */
     private static volatile String accentKey = "blue";
@@ -272,6 +278,7 @@ final class Bridge {
             SharedPreferences sp = ctx.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE);
             localConfigTs = sp.getLong(KEY_CONFIG_TS, 0L);
             capsuleMode = normalizeMode(sp.getString(KEY_CAPSULE_MODE, "both"));
+            capsuleAlign = normalizeCapsuleAlign(sp.getString(KEY_CAPSULE_ALIGN, "balanced"));
             cardStyle = normalizeCardStyle(sp.getString(KEY_CARD_STYLE, "compact"));
             dashboardMetrics = normalizeDashMetrics(sp.getString(KEY_DASHBOARD_METRICS, "all"));
             dashboardIcon = normalizeDashIcon(sp.getString(KEY_DASHBOARD_ICON, "star"));
@@ -289,8 +296,15 @@ final class Bridge {
         return "both";
     }
 
+    private static String normalizeCapsuleAlign(String raw) {
+        return "compact".equals(raw) ? "compact" : "balanced";
+    }
+
     private static String normalizeCardStyle(String raw) {
-        return "dashboard".equals(raw) ? "dashboard" : "compact";
+        if ("dashboard".equals(raw) || "mirror".equals(raw)) {
+            return raw;
+        }
+        return "compact";
     }
 
     private static String normalizeDashMetrics(String raw) {
@@ -298,8 +312,8 @@ final class Bridge {
     }
 
     private static String normalizeDashIcon(String raw) {
-        if ("flow".equals(raw) || "neko".equals(raw) || "vortex".equals(raw)
-                || "app".equals(raw) || "star".equals(raw)) {
+        if ("neko".equals(raw) || "vortex".equals(raw) || "kitsune".equals(raw)
+                || "dango".equals(raw) || "app".equals(raw) || "star".equals(raw)) {
             return raw;
         }
         return "star";
@@ -358,6 +372,14 @@ final class Bridge {
                 changed = true;
             }
         }
+        if (intent.hasExtra(KEY_CAPSULE_ALIGN)) {
+            String clean = normalizeCapsuleAlign(intent.getStringExtra(KEY_CAPSULE_ALIGN));
+            if (!clean.equals(capsuleAlign)) {
+                capsuleAlign = clean;
+                if (ed != null) ed.putString(KEY_CAPSULE_ALIGN, clean);
+                changed = true;
+            }
+        }
         if (intent.hasExtra(KEY_CARD_STYLE)) {
             String clean = normalizeCardStyle(intent.getStringExtra(KEY_CARD_STYLE));
             if (!clean.equals(cardStyle)) {
@@ -413,7 +435,7 @@ final class Bridge {
             }
         }
         if (changed) {
-            log("config bundle applied mode=" + capsuleMode + " style=" + cardStyle
+            log("config bundle applied mode=" + capsuleMode + " align=" + capsuleAlign + " style=" + cardStyle
                     + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
                     + " accent=" + accentKey + " center=" + centerCardText
                     + " posBp=" + cardTextPosBp);
@@ -610,8 +632,9 @@ final class Bridge {
     }
 
     /**
-     * 状态栏双速率胶囊真像素对称平衡：按真实渲染字宽（区分窄小数点 `.` 与宽字母 `M/K`）+ 左侧图标槽位像素宽度，
-     * 在右侧下行速率末尾补齐亚像素空白与零宽收尾锚点（防止行尾空白塌陷），让居中挖孔左右像素级对称。
+     * 状态栏双速率胶囊真像素对称与右翼居中平衡：按真实渲染字宽 + 左侧图标槽位像素宽度，
+     * 将补偿空白按前后两段分摊包裹在下行速率两侧（前后各带零宽锚点防止空白塌陷），
+     * 既保持胶囊外框围绕前摄挖孔 1:1 绝对对称，又让下行速率落在右半翼视觉正中、消除右侧长黑尾巴。
      */
     private static String balanceCapsuleRightByPixel(String upText, String downText) {
         if (downText == null || downText.isEmpty()) return "";
@@ -635,23 +658,47 @@ final class Bridge {
                     + (CAPSULE_ICON_SLOT_DP * density);
             float rightPx = CAPSULE_PAINT.measureText(downText);
             float padPx = Math.min(MAX_CAPSULE_BALANCE_DP * density, leftPx - rightPx);
-
-            int budget = Math.max(0, 128 - downText.length() - 1);
-            if (!solveOptimalSpaces(padPx, cachedCapFigW, cachedCapSpW, cachedCapHairW,
-                    budget, SPACE_COUNTS_BUF)) {
+            if (padPx <= 0.5f) {
                 return downText;
             }
 
-            int nFig = SPACE_COUNTS_BUF[0];
-            int nSp = SPACE_COUNTS_BUF[1];
-            int nHair = SPACE_COUNTS_BUF[2];
+            int totalBudget = Math.max(0, 128 - downText.length() - 2);
+            int leadBudget = totalBudget / 2;
+            int trailBudget = totalBudget - leadBudget;
 
-            StringBuilder sb = new StringBuilder(downText.length() + nFig + nSp + nHair + 1);
+            float leadPadPx = padPx * 0.55f;
+            float trailPadPx = padPx - leadPadPx;
+
+            boolean hasLead = solveOptimalSpaces(leadPadPx, cachedCapFigW, cachedCapSpW, cachedCapHairW,
+                    leadBudget, SPACE_COUNTS_BUF);
+            boolean hasTrail = solveOptimalSpaces(trailPadPx, cachedCapFigW, cachedCapSpW, cachedCapHairW,
+                    trailBudget, SPACE_COUNTS_BUF_2);
+            if (!hasLead && !hasTrail) {
+                return downText;
+            }
+
+            int lFig = SPACE_COUNTS_BUF[0];
+            int lSp = SPACE_COUNTS_BUF[1];
+            int lHair = SPACE_COUNTS_BUF[2];
+            int rFig = SPACE_COUNTS_BUF_2[0];
+            int rSp = SPACE_COUNTS_BUF_2[1];
+            int rHair = SPACE_COUNTS_BUF_2[2];
+
+            StringBuilder sb = new StringBuilder(
+                    downText.length() + lFig + lSp + lHair + rFig + rSp + rHair + 2);
+            if (hasLead) {
+                sb.append('\u200B');
+                for (int i = 0; i < lFig; i++) sb.append('\u2007');
+                for (int i = 0; i < lSp; i++) sb.append(' ');
+                for (int i = 0; i < lHair; i++) sb.append('\u200A');
+            }
             sb.append(downText);
-            for (int i = 0; i < nFig; i++) sb.append('\u2007');
-            for (int i = 0; i < nSp; i++) sb.append(' ');
-            for (int i = 0; i < nHair; i++) sb.append('\u200A');
-            sb.append('\u200B');
+            if (hasTrail) {
+                for (int i = 0; i < rFig; i++) sb.append('\u2007');
+                for (int i = 0; i < rSp; i++) sb.append(' ');
+                for (int i = 0; i < rHair; i++) sb.append('\u200A');
+                sb.append('\u200B');
+            }
             return sb.toString();
         } catch (Throwable t) {
             return downText;
@@ -791,7 +838,7 @@ final class Bridge {
     }
 
     /** 四格并排时将网速精简为不超过 5 字符的紧凑格式（如 4.6KB、37KB、1.3MB），避免出现省略号。 */
-    private static String compactTileRate(String raw) {
+    static String compactTileRate(String raw) {
         if (raw == null || raw.isEmpty()) return "0B";
         int split = 0;
         while (split < raw.length()) {
@@ -822,9 +869,19 @@ final class Bridge {
     }
 
     /** 双格仪表盘宽度充裕，直接保留完整网速精度与 /s 单位。 */
-    private static String wideTileRate(String raw) {
+    static String wideTileRate(String raw) {
         if (raw == null || raw.isEmpty()) return "0B/s";
         return trim(raw, 10) + "/s";
+    }
+
+    /** 双栏大字卡（MirrorCard）主速率格式化：6 字符以内保留完整小数，超长速率智能精简防换行。 */
+    static String mirrorScoreRate(String raw) {
+        if (raw == null || raw.isEmpty()) return "0B/s";
+        String clean = trim(raw, 10);
+        if (clean.length() <= 6) {
+            return clean + "/s";
+        }
+        return compactTileRate(clean) + "/s";
     }
 
     private static void refreshOpenIntent() {
@@ -986,13 +1043,13 @@ final class Bridge {
             }
 
             if (sameRaw && activityActive && !suppressed && !uiSub) {
-                boolean isDash = "dashboard".equals(cardStyle);
+                boolean hasRichMetrics = "dashboard".equals(cardStyle) || "mirror".equals(cardStyle);
                 long curMin = (proxyStartElapsed > 0L && nowElapsed > proxyStartElapsed)
                         ? ((nowElapsed - proxyStartElapsed) / 60000L) : 0L;
-                long heartbeatWindow = (isDash && "all".equals(dashboardMetrics))
+                long heartbeatWindow = (hasRichMetrics && "all".equals(dashboardMetrics))
                         ? IDLE_DASH_ALL_HEARTBEAT_MS
                         : IDLE_HEARTBEAT_MS;
-                boolean uptimeUnchanged = !isDash || (curMin == lastPushedUptimeMin);
+                boolean uptimeUnchanged = !hasRichMetrics || (curMin == lastPushedUptimeMin);
                 if (uptimeUnchanged && (nowElapsed - lastPushElapsed) < heartbeatWindow) {
                     return;
                 }
@@ -1001,6 +1058,14 @@ final class Bridge {
         } catch (Throwable e) {
             log("onForeground err: " + e);
         }
+    }
+
+    /** 兼容 NotificationManager.notify 刷新活跃前台通知：仅在代理运行且通知 ID 完全匹配时无缝接力更新。 */
+    static void onNotificationPosted(int notificationId, Notification n) {
+        if (!proxyRunning || notificationId <= 0 || notificationId != lastNotificationId || n == null) {
+            return;
+        }
+        onForeground(null, notificationId, n);
     }
 
     static void onStopForeground(Object service, String what) {
@@ -1060,6 +1125,15 @@ final class Bridge {
             if (text != null) i.putExtra("text", text);
             i.putExtra("title", lastTitle);
             i.putExtra("running", running);
+            if (running) {
+                long nowElapsed = SystemClock.elapsedRealtime();
+                i.putExtra("uptime", formatUptime(nowElapsed));
+                i.putExtra("cpu", sampleCpuPercent(nowElapsed));
+                i.putExtra("mem", sampleMemoryText());
+                if (lastActionLabel != null && !lastActionLabel.isEmpty()) {
+                    i.putExtra("action_label", lastActionLabel);
+                }
+            }
             ctx.sendBroadcast(i);
         } catch (Throwable t) {
             log("reportStatus failed: " + t);
@@ -1088,11 +1162,13 @@ final class Bridge {
 
             String actionLabel = lastActionLabel;
             String mode = capsuleMode;
+            String cAlign = capsuleAlign;
             String cStyle = cardStyle;
             String dMetrics = dashboardMetrics;
             String dIcon = dashboardIcon;
             String accent = accentKey;
             boolean isDashboard = "dashboard".equals(cStyle);
+            boolean isMirror = "mirror".equals(cStyle);
             boolean centerText = centerCardText;
             int posBp = cardTextPosBp;
 
@@ -1105,9 +1181,16 @@ final class Bridge {
             String downTileVal = "";
             String cpuTileVal = "";
             String memTileVal = "";
-            if (isDashboard) {
+            if (isDashboard || isMirror) {
                 rawUptime = formatUptime(now);
-                if ("both".equals(dMetrics)) {
+                if (isMirror) {
+                    upTileVal = mirrorScoreRate(upRaw);
+                    downTileVal = mirrorScoreRate(downRaw);
+                    if (!"both".equals(dMetrics)) {
+                        cpuTileVal = sampleCpuPercent(now);
+                        memTileVal = sampleMemoryText();
+                    }
+                } else if ("both".equals(dMetrics)) {
                     upTileVal = wideTileRate(upRaw);
                     downTileVal = wideTileRate(downRaw);
                 } else {
@@ -1118,10 +1201,10 @@ final class Bridge {
                 }
             }
 
-            String sig = mode + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
+            String sig = mode + '|' + cAlign + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
                     + accent + '|' + centerText + '|' + posBp + '|' + title + '|'
                     + (actionLabel == null ? "" : actionLabel) + '|'
-                    + (isDashboard
+                    + ((isDashboard || isMirror)
                     ? (rawUptime + '|' + upTileVal + '|' + downTileVal + '|' + cpuTileVal + '|' + memTileVal)
                     : (upRaw + '|' + downRaw));
             if (activityActive && !sleepHold && sig.equals(pushedSignature)
@@ -1142,21 +1225,38 @@ final class Bridge {
                 capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(upText, 64), trailColor));
             } else {
                 capsuleBuilder.setLabel(trim(upText, 32));
-                String balanced = balanceCapsuleRightByPixel(upText, downText);
+                String trailStr = "compact".equals(cAlign)
+                        ? trim(downText, 64)
+                        : trim(balanceCapsuleRightByPixel(upText, downText), 512);
                 Integer trailColor = isHighSpeedRate(downRaw) ? Integer.valueOf(accentArgb) : null;
-                capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(balanced, 512), trailColor));
+                capsuleBuilder.setTrailing(CapsuleTrailing.number(trailStr, trailColor));
             }
             Capsule capsule = capsuleBuilder.build();
 
             String rawSubtitle = cardSubtitle(upText, downText);
-            IslandImage cardImg = resolveCardImage(dIcon, accent);
+            IslandImage cardImg = isMirror ? null : resolveCardImage(dIcon, accent);
             IslandCard builtCard;
-            if (isDashboard) {
+            if (isMirror) {
+                boolean showSysNotes = !"both".equals(dMetrics);
+                String leftNote = showSysNotes ? trim("CPU " + cpuTileVal, 32) : null;
+                String rightNote = showSysNotes ? trim("内存 " + memTileVal, 32) : null;
+                MirrorSide leftSide = new MirrorSide("↑ 上传", trim(upTileVal, 32), null, leftNote);
+                MirrorSide rightSide = new MirrorSide("↓ 下载", trim(downTileVal, 32), null, rightNote);
+                String cleanTitle = title.trim().isEmpty() ? "FlClash" : trim(title.trim(), 128);
+                MirrorCard.Builder mc = new MirrorCard.Builder(cleanTitle, leftSide, rightSide)
+                        .setCenterText("⇅");
+                if (!rawUptime.trim().isEmpty()) {
+                    mc.setDetail(trim(rawUptime.trim(), 128));
+                }
+                builtCard = mc.build();
+            } else if (isDashboard) {
+                String stopLabel = (actionLabel == null || actionLabel.isEmpty()) ? "暂停" : actionLabel;
+                float dashRightReserved = resolveCompactRightReservedDp(stopLabel);
                 String dashTitle = centerText
-                        ? positionCardLine(title, true, CARD_INNER_EDGE_DP, posBp, 128)
+                        ? positionCardLine(title, true, dashRightReserved, posBp, 128)
                         : trim(title, 128);
                 String dashSub = centerText
-                        ? positionCardLine(rawUptime, false, CARD_INNER_EDGE_DP, posBp, 256)
+                        ? positionCardLine(rawUptime, false, dashRightReserved, posBp, 256)
                         : rawUptime;
 
                 DetailsCard.Builder dc = new DetailsCard.Builder(dashTitle)
@@ -1174,8 +1274,6 @@ final class Bridge {
                             .addDetail("CPU", cpuTileVal)
                             .addDetail("内存", memTileVal);
                 }
-
-                String stopLabel = (actionLabel == null || actionLabel.isEmpty()) ? "暂停" : actionLabel;
                 dc.addButton(new TextButton(ACTION_BUTTON_ID, trim(stopLabel, 16), ButtonStyle.DESTRUCTIVE));
                 dc.setButtonLayout(new ButtonLayout(
                         1,
@@ -1343,7 +1441,7 @@ final class Bridge {
         return s;
     }
 
-    private static String cardSubtitle(String upText, String downText) {
+    static String cardSubtitle(String upText, String downText) {
         String up = upText == null ? "" : upText.replace("↑", "").trim();
         String down = downText == null ? "" : downText.replace("↓", "").trim();
         if (up.isEmpty() && down.isEmpty()) return "网速";

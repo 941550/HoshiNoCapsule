@@ -2,13 +2,14 @@ package com.hoshinocapsule;
 
 import android.app.Application;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.Service;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** FlClash 进程：获取 Application 上下文，并精确跟踪前台通知服务的启动、停止与销毁兜底。 */
+/** FlClash 进程：获取 Application 上下文，并精确跟踪前台通知服务的启动、notify 刷新、停止与销毁兜底。 */
 final class FlClashHook {
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
 
@@ -81,6 +82,31 @@ final class FlClashHook {
             module.log(4, IslandModule.TAG, "hooked startForeground x" + n);
         } catch (Throwable t) {
             module.log(6, IslandModule.TAG, "hook startForeground failed", t);
+        }
+
+        // 前瞻兼容兜底：若后续版本 FlClash 改用 NotificationManager.notify 刷新活跃前台通知网速，无缝衔接更新
+        try {
+            Method notifyMethod = NotificationManager.class.getDeclaredMethod(
+                    "notify", String.class, int.class, Notification.class);
+            module.hook(notifyMethod)
+                    .setId("hoshinocapsule_nm_notify")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Object idArg = chain.getArg(1);
+                            Object notifArg = chain.getArg(2);
+                            if (idArg instanceof Integer && notifArg instanceof Notification) {
+                                Bridge.onNotificationPosted((Integer) idArg, (Notification) notifArg);
+                            }
+                        } catch (Throwable t) {
+                            module.log(6, IslandModule.TAG, "nm notify err", t);
+                        }
+                        return result;
+                    });
+            module.log(4, IslandModule.TAG, "hooked NotificationManager.notify");
+        } catch (Throwable t) {
+            module.log(5, IslandModule.TAG, "hook NotificationManager.notify failed: " + t);
         }
 
         // 仅在真正移除通知、停止或销毁当前前台服务实例时结束胶囊（含 onDestroy 兜底，防异常退场残留幽灵胶囊）

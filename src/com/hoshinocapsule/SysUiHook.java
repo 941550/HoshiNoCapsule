@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 系统界面进程：
  * 1. 仅为 FlClash 无损放行星河岛投送权限；
  * 2. 在独立透明后台任务中静默代发暂停/停止动作；
- * 3. 常驻缓存最新星河岛外观配置（含文字左右百分比位置），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
+ * 3. 常驻缓存最新星河岛外观配置（含胶囊右侧对齐、双栏大字卡及文字左右百分比位置），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
  */
 final class SysUiHook {
     private static final String FLCLASH_STOP_ACTION = "com.follow.clash.action.STOP";
@@ -26,6 +26,7 @@ final class SysUiHook {
 
     private static final String KEY_CONFIG_TS = "config_ts";
     private static final String KEY_CAPSULE_MODE = "capsule_mode";
+    private static final String KEY_CAPSULE_ALIGN = "capsule_align";
     private static final String KEY_CARD_STYLE = "card_style";
     private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
@@ -42,6 +43,7 @@ final class SysUiHook {
     private static volatile boolean hasCachedConfig = false;
     private static volatile long cachedConfigTs = 0L;
     private static volatile String cachedCapsuleMode = "both";
+    private static volatile String cachedCapsuleAlign = "balanced";
     private static volatile String cachedCardStyle = "compact";
     private static volatile String cachedDashMetrics = "all";
     private static volatile String cachedDashIcon = "star";
@@ -148,6 +150,7 @@ final class SysUiHook {
             if (sp == null || !sp.contains(KEY_CAPSULE_MODE)) return;
             cachedConfigTs = sp.getLong(KEY_CONFIG_TS, 0L);
             cachedCapsuleMode = sp.getString(KEY_CAPSULE_MODE, "both");
+            cachedCapsuleAlign = sp.getString(KEY_CAPSULE_ALIGN, "balanced");
             cachedCardStyle = sp.getString(KEY_CARD_STYLE, "compact");
             cachedDashMetrics = sp.getString(KEY_DASHBOARD_METRICS, "all");
             cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "star");
@@ -173,11 +176,13 @@ final class SysUiHook {
             cachedConfigTs = System.currentTimeMillis();
         }
         String capMode = intent.getStringExtra(KEY_CAPSULE_MODE);
+        String capAlign = intent.getStringExtra(KEY_CAPSULE_ALIGN);
         String cStyle = intent.getStringExtra(KEY_CARD_STYLE);
         String dMetrics = intent.getStringExtra(KEY_DASHBOARD_METRICS);
         String dIcon = intent.getStringExtra(KEY_DASHBOARD_ICON);
         String accent = intent.getStringExtra(KEY_ACCENT);
         if (capMode != null) cachedCapsuleMode = capMode;
+        if (capAlign != null) cachedCapsuleAlign = capAlign;
         if (cStyle != null) cachedCardStyle = cStyle;
         if (dMetrics != null) cachedDashMetrics = dMetrics;
         if (dIcon != null) cachedDashIcon = dIcon;
@@ -195,6 +200,7 @@ final class SysUiHook {
                 sp.edit()
                         .putLong(KEY_CONFIG_TS, cachedConfigTs)
                         .putString(KEY_CAPSULE_MODE, cachedCapsuleMode)
+                        .putString(KEY_CAPSULE_ALIGN, cachedCapsuleAlign)
                         .putString(KEY_CARD_STYLE, cachedCardStyle)
                         .putString(KEY_DASHBOARD_METRICS, cachedDashMetrics)
                         .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
@@ -214,6 +220,7 @@ final class SysUiHook {
             cfg.setPackage(IslandModule.FLCLASH);
             cfg.putExtra(KEY_CONFIG_TS, cachedConfigTs);
             cfg.putExtra(KEY_CAPSULE_MODE, cachedCapsuleMode);
+            cfg.putExtra(KEY_CAPSULE_ALIGN, cachedCapsuleAlign);
             cfg.putExtra(KEY_CARD_STYLE, cachedCardStyle);
             cfg.putExtra(KEY_DASHBOARD_METRICS, cachedDashMetrics);
             cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);

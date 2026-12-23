@@ -18,7 +18,7 @@ import android.os.Build;
 /**
  * 矢量图标绘制库：
  * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb / downloadArrow）
- * - 星河岛胶囊与展开大卡片高清磨砂极光玻璃徽章（星轨脉冲 star / 极光双流 flow / 星芒灵猫 neko / 跃迁星漩 vortex / 应用图标 app）
+ * - 星河岛胶囊与展开大卡片高清磨砂极光玻璃徽章（星轨脉冲 star / 星芒灵猫 neko / 跃迁星漩 vortex / 花火狐面 kitsune / 幻星团子 dango / 应用图标 app）
  */
 final class Icons {
     private Icons() {}
@@ -107,7 +107,7 @@ final class Icons {
 
     /**
      * 绘制 160x160 高清抗锯齿磨砂极光玻璃徽章（四角 alpha=0，绕过星流圆形白底填充，同时在浅色设置页卡片上也保持深邃通透感）。
-     * @param iconStyle "star"（星轨脉冲）/ "flow"（极光双流）/ "neko"（星芒灵猫）/ "vortex"（跃迁星漩）
+     * @param iconStyle "star"（星轨脉冲）/ "neko"（星芒灵猫）/ "vortex"（跃迁星漩）/ "kitsune"（花火狐面）/ "dango"（幻星团子）
      * @param accentKey "blue" / "violet" / "cyan" / "pink"
      */
     static Bitmap dashboardBadge(String iconStyle, String accentKey) {
@@ -136,6 +136,7 @@ final class Icons {
             c2 = 0xFF818CF8;
             core = 0xFFF0F9FF;
         }
+        int vividAccent = dashboardAccentColor(accentKey);
 
         final float cx = 80f;
         final float cy = 80f;
@@ -174,12 +175,14 @@ final class Icons {
                 Shader.TileMode.CLAMP));
         cv.drawCircle(cx, cy, rOrb - 1.8f, rim);
 
-        if ("flow".equals(iconStyle)) {
-            drawDualFlowEmblem(cv, cx, cy, c1, c2, core);
-        } else if ("neko".equals(iconStyle)) {
+        if ("neko".equals(iconStyle)) {
             drawNekoEmblem(cv, cx, cy, c1, c2, core);
         } else if ("vortex".equals(iconStyle)) {
             drawVortexEmblem(cv, cx, cy, c1, c2, core);
+        } else if ("kitsune".equals(iconStyle)) {
+            drawKitsuneEmblem(cv, cx, cy, c1, c2, core, vividAccent);
+        } else if ("dango".equals(iconStyle)) {
+            drawDangoEmblem(cv, cx, cy, c1, c2, core, vividAccent);
         } else {
             drawStarOrbitEmblem(cv, cx, cy, c1, c2, core);
         }
@@ -263,58 +266,6 @@ final class Icons {
         p.quadTo(cx - rCtrl, cy - rCtrl, cx, cy - rOut);
         p.close();
         return p;
-    }
-
-    private static void drawDualFlowEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
-        float lx = cx - 15.2f;
-        float rx = cx + 15.2f;
-        float arm = 14.0f;
-
-        Path upPath = new Path();
-        upPath.moveTo(lx, cy + 23f);
-        upPath.lineTo(lx, cy - 26f);
-        upPath.moveTo(lx - arm, cy - 26f + arm);
-        upPath.lineTo(lx, cy - 26f);
-        upPath.lineTo(lx + arm * 0.72f, cy - 26f + arm * 0.72f);
-
-        Path downPath = new Path();
-        downPath.moveTo(rx, cy - 23f);
-        downPath.lineTo(rx, cy + 26f);
-        downPath.moveTo(rx - arm * 0.72f, cy + 26f - arm * 0.72f);
-        downPath.lineTo(rx, cy + 26f);
-        downPath.lineTo(rx + arm, cy + 26f - arm);
-
-        Paint upHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
-        upHalo.setStyle(Paint.Style.STROKE);
-        upHalo.setStrokeWidth(15.5f);
-        upHalo.setStrokeCap(Paint.Cap.ROUND);
-        upHalo.setStrokeJoin(Paint.Join.ROUND);
-        upHalo.setColor(withAlpha(c1, 0x30));
-        cv.drawPath(upPath, upHalo);
-
-        Paint dnHalo = new Paint(upHalo);
-        dnHalo.setColor(withAlpha(c2, 0x30));
-        cv.drawPath(downPath, dnHalo);
-
-        Paint upStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        upStroke.setStyle(Paint.Style.STROKE);
-        upStroke.setStrokeWidth(9.2f);
-        upStroke.setStrokeCap(Paint.Cap.ROUND);
-        upStroke.setStrokeJoin(Paint.Join.ROUND);
-        upStroke.setShader(new LinearGradient(
-                lx, cy - 26f, lx, cy + 23f,
-                core,
-                mixColor(c1, core, 0.25f),
-                Shader.TileMode.CLAMP));
-        cv.drawPath(upPath, upStroke);
-
-        Paint dnStroke = new Paint(upStroke);
-        dnStroke.setShader(new LinearGradient(
-                rx, cy - 23f, rx, cy + 26f,
-                mixColor(c1, core, 0.20f),
-                mixColor(c2, core, 0.25f),
-                Shader.TileMode.CLAMP));
-        cv.drawPath(downPath, dnStroke);
     }
 
     private static void drawNekoEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core) {
@@ -401,6 +352,155 @@ final class Icons {
         pearl.setStyle(Paint.Style.FILL);
         pearl.setColor(core);
         cv.drawCircle(cx, cy, 9.2f, pearl);
+    }
+
+    /** 花火狐面（kitsune）：尖耳祭典灵狐假面 + 额间四芒星焰纹 + 弯月笑眼 + 脸颊狐须纹。 */
+    private static void drawKitsuneEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core, int vividAccent) {
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setStyle(Paint.Style.FILL);
+        glow.setShader(new RadialGradient(
+                cx, cy + 2f, 48f,
+                new int[]{withAlpha(c1, 0x66), 0x00000000},
+                new float[]{0.12f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy + 2f, 48f, glow);
+
+        final float s = 1.6f;
+        Path mask = new Path();
+        mask.moveTo(25f * s, 48f * s);
+        mask.lineTo(26f * s, 22f * s);
+        mask.lineTo(41f * s, 35f * s);
+        mask.quadTo(50f * s, 32.5f * s, 59f * s, 35f * s);
+        mask.lineTo(74f * s, 22f * s);
+        mask.lineTo(75f * s, 48f * s);
+        mask.quadTo(73f * s, 66f * s, 50f * s, 76f * s);
+        mask.quadTo(27f * s, 66f * s, 25f * s, 48f * s);
+        mask.close();
+
+        Paint maskFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        maskFill.setStyle(Paint.Style.FILL);
+        maskFill.setShader(new LinearGradient(
+                80f, 35f, 80f, 122f,
+                0xFFFFFFFF,
+                mixColor(core, c1, 0.14f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(mask, maskFill);
+
+        int crestColor = mixColor(vividAccent, 0xFF14182B, 0.12f);
+
+        Path crest = new Path();
+        crest.moveTo(50f * s, 36.5f * s);
+        crest.quadTo(51.4f * s, 41.5f * s, 55.5f * s, 42.8f * s);
+        crest.quadTo(51.4f * s, 44.1f * s, 50f * s, 49.2f * s);
+        crest.quadTo(48.6f * s, 44.1f * s, 44.5f * s, 42.8f * s);
+        crest.quadTo(48.6f * s, 41.5f * s, 50f * s, 36.5f * s);
+        crest.close();
+
+        Paint crestPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        crestPaint.setStyle(Paint.Style.FILL);
+        crestPaint.setColor(crestColor);
+        cv.drawPath(crest, crestPaint);
+
+        Paint eyeStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        eyeStroke.setStyle(Paint.Style.STROKE);
+        eyeStroke.setStrokeCap(Paint.Cap.ROUND);
+        eyeStroke.setStrokeJoin(Paint.Join.ROUND);
+        eyeStroke.setStrokeWidth(3.3f * s);
+        eyeStroke.setColor(crestColor);
+
+        Path eyes = new Path();
+        eyes.moveTo(32.5f * s, 53.5f * s);
+        eyes.quadTo(38.5f * s, 47.5f * s, 44f * s, 52.5f * s);
+        eyes.moveTo(56f * s, 52.5f * s);
+        eyes.quadTo(61.5f * s, 47.5f * s, 67.5f * s, 53.5f * s);
+        cv.drawPath(eyes, eyeStroke);
+
+        Paint whiskerStroke = new Paint(eyeStroke);
+        whiskerStroke.setStrokeWidth(2.3f * s);
+        Path whiskers = new Path();
+        whiskers.moveTo(30.5f * s, 60.5f * s);
+        whiskers.lineTo(36.5f * s, 59.2f * s);
+        whiskers.moveTo(69.5f * s, 60.5f * s);
+        whiskers.lineTo(63.5f * s, 59.2f * s);
+        cv.drawPath(whiskers, whiskerStroke);
+    }
+
+    /** 幻星团子（dango）：Q 弹软萌团子身 + 头顶呆毛星冠 + 二次元竖瞳腮红猫嘴。 */
+    private static void drawDangoEmblem(Canvas cv, float cx, float cy, int c1, int c2, int core, int vividAccent) {
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setStyle(Paint.Style.FILL);
+        glow.setShader(new RadialGradient(
+                cx, cy + 5f, 48f,
+                new int[]{withAlpha(c1, 0x66), 0x00000000},
+                new float[]{0.12f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy + 5f, 48f, glow);
+
+        final float s = 1.6f;
+
+        Paint ahogePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ahogePaint.setStyle(Paint.Style.STROKE);
+        ahogePaint.setStrokeCap(Paint.Cap.ROUND);
+        ahogePaint.setStrokeWidth(3.2f * s);
+        ahogePaint.setColor(0xFFFFFFFF);
+        Path ahoge = new Path();
+        ahoge.moveTo(49f * s, 36f * s);
+        ahoge.quadTo(49f * s, 22f * s, 59f * s, 22f * s);
+        cv.drawPath(ahoge, ahogePaint);
+
+        Path crownStar = new Path();
+        crownStar.moveTo(65f * s, 16f * s);
+        crownStar.quadTo(66.2f * s, 20.8f * s, 71f * s, 22f * s);
+        crownStar.quadTo(66.2f * s, 23.2f * s, 65f * s, 28f * s);
+        crownStar.quadTo(63.8f * s, 23.2f * s, 59f * s, 22f * s);
+        crownStar.quadTo(63.8f * s, 20.8f * s, 65f * s, 16f * s);
+        crownStar.close();
+        Paint crownPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        crownPaint.setStyle(Paint.Style.FILL);
+        crownPaint.setColor(vividAccent);
+        cv.drawPath(crownStar, crownPaint);
+
+        Path body = new Path();
+        body.moveTo(50f * s, 35f * s);
+        body.cubicTo(68f * s, 35f * s, 76f * s, 48f * s, 75f * s, 60f * s);
+        body.cubicTo(74f * s, 70f * s, 64f * s, 73f * s, 50f * s, 73f * s);
+        body.cubicTo(36f * s, 73f * s, 26f * s, 70f * s, 25f * s, 60f * s);
+        body.cubicTo(24f * s, 48f * s, 32f * s, 35f * s, 50f * s, 35f * s);
+        body.close();
+
+        Paint bodyFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bodyFill.setStyle(Paint.Style.FILL);
+        bodyFill.setShader(new LinearGradient(
+                80f, 54f, 80f, 118f,
+                0xFFFFFFFF,
+                mixColor(core, c1, 0.15f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(body, bodyFill);
+
+        Paint eyePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        eyePaint.setStyle(Paint.Style.FILL);
+        eyePaint.setColor(0xFF161928);
+        cv.drawOval(new RectF((40f - 2.9f) * s, (54.5f - 4.6f) * s, (40f + 2.9f) * s, (54.5f + 4.6f) * s), eyePaint);
+        cv.drawOval(new RectF((60f - 2.9f) * s, (54.5f - 4.6f) * s, (60f + 2.9f) * s, (54.5f + 4.6f) * s), eyePaint);
+
+        int cheekColor = mixColor(vividAccent, 0xFF14182B, 0.10f);
+        Paint blushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        blushPaint.setStyle(Paint.Style.FILL);
+        blushPaint.setColor(cheekColor);
+        cv.drawOval(new RectF((32f - 4.0f) * s, (59.5f - 2.3f) * s, (32f + 4.0f) * s, (59.5f + 2.3f) * s), blushPaint);
+        cv.drawOval(new RectF((68f - 4.0f) * s, (59.5f - 2.3f) * s, (68f + 4.0f) * s, (59.5f + 2.3f) * s), blushPaint);
+
+        Paint mouthPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        mouthPaint.setStyle(Paint.Style.STROKE);
+        mouthPaint.setStrokeCap(Paint.Cap.ROUND);
+        mouthPaint.setStrokeJoin(Paint.Join.ROUND);
+        mouthPaint.setStrokeWidth(2.3f * s);
+        mouthPaint.setColor(cheekColor);
+        Path mouth = new Path();
+        mouth.moveTo(45.8f * s, 58.2f * s);
+        mouth.quadTo(48f * s, 61.2f * s, 50f * s, 58.6f * s);
+        mouth.quadTo(52f * s, 61.2f * s, 54.2f * s, 58.2f * s);
+        cv.drawPath(mouth, mouthPaint);
     }
 
     private static Paint strokePaint(int color, float scale) {

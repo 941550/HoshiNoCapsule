@@ -3,8 +3,10 @@ package com.hoshinocapsule;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
@@ -24,6 +26,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -66,8 +69,11 @@ final class Ui {
     static final String[] CAPSULE_KEYS = {"down", "both", "up"};
     static final String[] CAPSULE_NAMES = {"下载速率", "上传 + 下载速率", "上传速率"};
 
-    static final String[] CARD_STYLE_KEYS = {"compact", "dashboard"};
-    static final String[] CARD_STYLE_NAMES = {"紧凑单行", "详情仪表盘"};
+    static final String[] CAPSULE_ALIGN_KEYS = {"balanced", "compact"};
+    static final String[] CAPSULE_ALIGN_NAMES = {"挖孔对称居中", "紧凑贴边"};
+
+    static final String[] CARD_STYLE_KEYS = {"compact", "dashboard", "mirror"};
+    static final String[] CARD_STYLE_NAMES = {"紧凑单行", "详情仪表盘", "双栏大字卡"};
 
     static final String[] DASH_METRIC_KEYS = {"all", "both"};
     static final String[] DASH_METRIC_NAMES = {"全部显示", "上传 + 下载"};
@@ -76,14 +82,15 @@ final class Ui {
             "上传 + 下载"
     };
 
-    static final String[] DASH_ICON_KEYS = {"star", "flow", "neko", "vortex", "app"};
-    static final String[] DASH_ICON_SHORTS = {"星轨", "双流", "灵猫", "星漩", "原生"};
-    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "极光双流", "星芒灵猫", "跃迁星漩", "应用图标"};
+    static final String[] DASH_ICON_KEYS = {"star", "neko", "vortex", "kitsune", "dango", "app"};
+    static final String[] DASH_ICON_SHORTS = {"星轨", "灵猫", "星漩", "狐面", "团子", "原生"};
+    static final String[] DASH_ICON_NAMES = {"星轨脉冲", "星芒灵猫", "跃迁星漩", "花火狐面", "幻星团子", "应用图标"};
     static final String[] DASH_ICON_DESCS = {
             "星环与发光四芒星",
-            "上下行极光双流箭",
             "猫耳剪影微星徽章",
             "三叶跃迁流光旋臂",
+            "祭典灵狐笑颜假面",
+            "呆毛星冠软萌团子",
             "FlClash 原生图标"
     };
 
@@ -276,13 +283,36 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
+    static String normalizeCapsuleAlign(String a) {
+        return "compact".equals(a) ? "compact" : "balanced";
+    }
+
+    static String getCapsuleAlign(Context c) {
+        String a = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("capsule_align", "balanced");
+        return normalizeCapsuleAlign(a);
+    }
+
+    static void setCapsuleAlign(Context c, String align) {
+        String clean = normalizeCapsuleAlign(align);
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("capsule_align", clean)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
+    static String normalizeCardStyle(String s) {
+        if ("dashboard".equals(s) || "mirror".equals(s)) return s;
+        return "compact";
+    }
+
     static String getCardStyle(Context c) {
         String s = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("card_style", "compact");
-        return "dashboard".equals(s) ? "dashboard" : "compact";
+        return normalizeCardStyle(s);
     }
 
     static void setCardStyle(Context c, String cardStyle) {
-        String clean = "dashboard".equals(cardStyle) ? "dashboard" : "compact";
+        String clean = normalizeCardStyle(cardStyle);
         c.getSharedPreferences("ui", Context.MODE_PRIVATE)
                 .edit()
                 .putString("card_style", clean)
@@ -385,6 +415,7 @@ final class Ui {
             i.putExtra("config_ts", ts);
         }
         i.putExtra("capsule_mode", getCapsuleMode(c));
+        i.putExtra("capsule_align", getCapsuleAlign(c));
         i.putExtra("card_style", getCardStyle(c));
         i.putExtra("dashboard_metrics", getDashboardMetrics(c));
         i.putExtra("dashboard_icon", getDashboardIcon(c));
@@ -506,23 +537,109 @@ final class Ui {
         return stage;
     }
 
-    /** 底层三色呼吸液态极光球：仅在前台可见时以低开销帧率缓动，离开窗口或息屏立即零开销休眠。 */
+    /**
+     * 进程内共享实时状态快照（纯内存零磁盘 I/O）：
+     * 从首页点进设置页时第 0 帧即可直接渲染已缓存的真实节点与实时网速，彻底消除等待跨进程广播的首帧闪烁。
+     */
+    static final class LiveSnapshot {
+        static volatile boolean hasFlClash = false;
+        static volatile boolean running = false;
+        static volatile String title = "";
+        static volatile String text = "";
+        static volatile String uptime = "";
+        static volatile String cpu = "";
+        static volatile String mem = "";
+        static volatile String actionLabel = "";
+
+        private LiveSnapshot() {}
+
+        static void updateFromStatusIntent(Intent intent) {
+            if (intent == null) return;
+            if (!intent.hasExtra("running")
+                    && intent.getStringExtra("state") == null
+                    && intent.getStringExtra("text") == null) {
+                return; // 忽略仅来自 SystemUI 的保活回执
+            }
+            String rawText = intent.getStringExtra("text");
+            boolean isRun = intent.hasExtra("running")
+                    ? intent.getBooleanExtra("running", false)
+                    : (rawText != null && !rawText.trim().isEmpty());
+            running = isRun;
+            if (isRun) {
+                String t = intent.getStringExtra("title");
+                if (t != null && !t.trim().isEmpty()) {
+                    title = t.trim();
+                }
+                text = (rawText != null) ? rawText.trim() : "";
+                String up = intent.getStringExtra("uptime");
+                if (up != null && !up.trim().isEmpty()) {
+                    uptime = up.trim();
+                }
+                String c = intent.getStringExtra("cpu");
+                if (c != null && !c.trim().isEmpty()) {
+                    cpu = c.trim();
+                }
+                String m = intent.getStringExtra("mem");
+                if (m != null && !m.trim().isEmpty()) {
+                    mem = m.trim();
+                }
+                String act = intent.getStringExtra("action_label");
+                if (act != null && !act.trim().isEmpty()) {
+                    actionLabel = act.trim();
+                }
+            } else {
+                text = "";
+                uptime = "";
+            }
+            hasFlClash = true;
+        }
+    }
+
+    /** 底层三色呼吸液态极光球：仅在前台可见且未开启省电模式/关闭系统动画时缓动，其余场景自动定格为零功耗静态极光。 */
     private static final class LiquidAmbientView extends View {
         private final int baseColor;
         private final int[] orbs;
         private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final long birthElapsed = SystemClock.elapsedRealtime();
         private boolean running = false;
+        private boolean powerReceiverRegistered = false;
+        private float frozenPhaseSec = 0f;
 
         private float r1, r2, r3;
         private RadialGradient g1, g2, g3;
         private int lastW = -1;
+
+        private final BroadcastReceiver powerSaveReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                updateRunning();
+            }
+        };
 
         LiquidAmbientView(Context c, int baseColor, int[] orbs) {
             super(c);
             this.baseColor = baseColor;
             this.orbs = orbs;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        private static boolean shouldAnimateAmbient(Context c) {
+            try {
+                if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (c != null && Build.VERSION.SDK_INT >= 21) {
+                try {
+                    PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null && pm.isPowerSaveMode()) {
+                        return false;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return true;
         }
 
         private void ensureShaders(int w) {
@@ -545,12 +662,27 @@ final class Ui {
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            if (!powerReceiverRegistered && Build.VERSION.SDK_INT >= 21) {
+                try {
+                    IntentFilter f = new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+                    getContext().registerReceiver(powerSaveReceiver, f);
+                    powerReceiverRegistered = true;
+                } catch (Throwable ignored) {
+                }
+            }
             updateRunning();
         }
 
         @Override
         protected void onDetachedFromWindow() {
             running = false;
+            if (powerReceiverRegistered) {
+                try {
+                    getContext().unregisterReceiver(powerSaveReceiver);
+                } catch (Throwable ignored) {
+                }
+                powerReceiverRegistered = false;
+            }
             super.onDetachedFromWindow();
         }
 
@@ -561,11 +693,14 @@ final class Ui {
         }
 
         private void updateRunning() {
-            boolean shouldRun = isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+            boolean shouldRun = isAttachedToWindow()
+                    && getWindowVisibility() == VISIBLE
+                    && shouldAnimateAmbient(getContext());
             if (shouldRun && !running) {
                 running = true;
                 postInvalidateOnAnimation();
-            } else if (!shouldRun) {
+            } else if (!shouldRun && running) {
+                frozenPhaseSec = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
                 running = false;
             }
         }
@@ -578,7 +713,13 @@ final class Ui {
             if (w <= 0 || h <= 0) return;
             ensureShaders(w);
 
-            float t = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
+            boolean allowAnim = running && shouldAnimateAmbient(getContext());
+            if (!allowAnim && running) {
+                frozenPhaseSec = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
+                running = false;
+            }
+
+            float t = allowAnim ? ((SystemClock.elapsedRealtime() - birthElapsed) / 1000f) : frozenPhaseSec;
             float s1 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 5.5)));
             float s2 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 6.5) + 1.3));
             float s3 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 7.5) + 2.6));

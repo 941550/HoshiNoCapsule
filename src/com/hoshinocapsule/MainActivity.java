@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
+            Ui.LiveSnapshot.updateFromStatusIntent(intent);
             applyState(
                     intent.getStringExtra("state"),
                     intent.getIntExtra("sysui", -1),
