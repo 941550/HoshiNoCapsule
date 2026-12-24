@@ -31,6 +31,7 @@ final class SysUiHook {
     private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
+    private static final String KEY_SATELLITE_RING = "satellite_ring";
     private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
     private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
 
@@ -48,6 +49,7 @@ final class SysUiHook {
     private static volatile String cachedDashMetrics = "all";
     private static volatile String cachedDashIcon = "crane";
     private static volatile String cachedAccent = "blue";
+    private static volatile boolean cachedSatelliteRing = true;
     private static volatile boolean cachedCenterText = true;
     private static volatile int cachedCardTextPosBp = DEFAULT_POS_BP;
 
@@ -155,6 +157,7 @@ final class SysUiHook {
             cachedDashMetrics = sp.getString(KEY_DASHBOARD_METRICS, "all");
             cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "crane");
             cachedAccent = sp.getString(KEY_ACCENT, "blue");
+            cachedSatelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
             cachedCenterText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
             cachedCardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));
             hasCachedConfig = true;
@@ -187,6 +190,9 @@ final class SysUiHook {
         if (dMetrics != null) cachedDashMetrics = dMetrics;
         if (dIcon != null) cachedDashIcon = dIcon;
         if (accent != null) cachedAccent = accent;
+        if (intent.hasExtra(KEY_SATELLITE_RING)) {
+            cachedSatelliteRing = intent.getBooleanExtra(KEY_SATELLITE_RING, true);
+        }
         if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
             cachedCenterText = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
         }
@@ -205,6 +211,7 @@ final class SysUiHook {
                         .putString(KEY_DASHBOARD_METRICS, cachedDashMetrics)
                         .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
                         .putString(KEY_ACCENT, cachedAccent)
+                        .putBoolean(KEY_SATELLITE_RING, cachedSatelliteRing)
                         .putBoolean(KEY_CENTER_CARD_TEXT, cachedCenterText)
                         .putInt(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp)
                         .apply();
@@ -225,6 +232,7 @@ final class SysUiHook {
             cfg.putExtra(KEY_DASHBOARD_METRICS, cachedDashMetrics);
             cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
             cfg.putExtra(KEY_ACCENT, cachedAccent);
+            cfg.putExtra(KEY_SATELLITE_RING, cachedSatelliteRing);
             cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
             cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
             IpcAuth.attachCallerToken(ctx, cfg);

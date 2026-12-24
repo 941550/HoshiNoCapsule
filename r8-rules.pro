@@ -4,7 +4,7 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod,Exceptions,SourceFile,LineNumberTable
 
 -keep class com.hoshinocapsule.** { *; }
--keep class com.astraisland.** { *; }
+-keep class com.astraisland.protocol.** { *; }
 
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.annotations.**

@@ -1,11 +1,11 @@
 # Hoshi no Capsule
 
-[![Release](https://img.shields.io/badge/Release-v53-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
+[![Release](https://img.shields.io/badge/Release-v54-4C6DF7?style=flat-square)](https://github.com/941550/HoshiNoCapsule/releases)
 [![LSPosed](https://img.shields.io/badge/LSPosed-API%20102-7C3AED?style=flat-square)](#安装与使用)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-0284C7?style=flat-square)](#安装与使用)
 [![Offline](https://img.shields.io/badge/Network%20%26%20Permissions-Zero%20(零权限纯离线)-2E9E5B?style=flat-square)](#隐私与零权限说明)
 
-**Hoshi no Capsule** 是一款专为 **FlClash** 与 **星河岛（AstraIsland / 星流）** 打造的超轻量 LSPosed 模块（安装包仅约 `510 KB`）。它无需修改或重签名 FlClash 安装包，即可将 FlClash 前台通知中的实时上传 / 下载网速无缝投送上星河岛状态栏胶囊与展开大卡片，内置 **Bento 极光棱镜液态玻璃（Aurora Prism Liquid Glass）** 原生应用界面，配备 **11 款全系徽章「磁吸焦点转盘」**（5 款全透明异形镂空**重工掐丝珐琅典藏徽章** + 5 款随主题色动态换肤的**经典极光/二次元徽章** + 原生图标，左右滑动居中放大即选、支持长按或点击放大鉴赏高清微雕大图）、状态栏胶囊真像素对称平衡与高速网速主题色点亮、展开卡片三套排版与 `50.00%` 磁吸震动厚胶囊滑块、原地无缝切换外观与返回首页零闪烁、跨进程静默暂停代理、原生退场动效以及息屏零唤醒省电休眠。
+**Hoshi no Capsule** 是一款专为 **FlClash** 与 **星河岛（AstraIsland / 星流）** 打造的超轻量 LSPosed 模块（安装包仅约 `330 KB`）。它无需修改或重签名 FlClash 安装包，即可将 FlClash 前台通知中的实时上传 / 下载网速无缝投送上星河岛状态栏胶囊与展开大卡片，内置 **Bento 极光棱镜液态玻璃（Aurora Prism Liquid Glass）** 原生应用界面，配备 **11 款全系徽章「磁吸焦点转盘」**（5 款全透明异形镂空**重工掐丝珐琅典藏徽章** + 5 款随主题色动态换肤的**经典极光/二次元徽章** + 原生图标，左右滑动居中放大即选、支持长按或点击放大鉴赏高清微雕大图）、状态栏胶囊真像素对称平衡与高速网速主题色点亮、展开卡片三套排版与 `50.00%` 磁吸震动厚胶囊滑块、原地无缝切换外观与返回首页零闪烁、跨进程静默暂停代理、原生退场动效以及息屏零唤醒省电休眠。
 
 ## 核心特性
 
@@ -32,7 +32,7 @@
 
 ### 快速上手
 
-1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-53.apk` 并安装。
+1. 前往 [Releases 页面](https://github.com/941550/HoshiNoCapsule/releases) 下载最新 `HoshiNoCapsule-54.apk` 并安装。
 2. 打开 **LSPosed 管理器**，启用 **Hoshi no Capsule**，作用域勾选：
    - **系统界面**（`com.android.systemui`）
    - **FlClash**（`com.follow.clash`）
@@ -64,11 +64,12 @@
 
 ```bash
 bash build.sh
-# 编译产物：HoshiNoCapsule-53.apk
+# 编译产物：HoshiNoCapsule-54.apk
 ```
 
 ## 近期更新日志
 
+- **v54**：新增星河岛 SDK 原生 **「副岛网速负载环（`Satellite.progress`）」** 及设置页独立开关（方案 A：当音乐/计时器抢占主岛退居右侧副岛圆球时，外圈按 5% 防抖步进动态点亮主题色进度环，待机 `< 16 KB/s` 自动隐环恢复满幅徽章，并与置顶预览台实时联动）；`FlClash` 后台改为单槽 `128×128` 上岛徽章缓存（跨进程纹理体积直降 67%）；全套桌面图标无损升级高画质透明 WebP 并精简冗余 SDK 模板，安装包体积直降约 36%；磁吸徽章转盘升级双卡差量刷新，极光底幕支持预计算 `dp` 与 15 秒静止零功耗休眠；补齐 `isFirstPackage` 校验、Emoji 代理对安全裁剪与非阻塞暂停调度。
 - **v53**：新增跨进程广播发送方强身份鉴权组件（`IpcAuth`），对 `SystemUI`、`FlClash` 与模块之间的 `ACTION_CONFIG` / `ACTION_QUERY` / `ACTION_SYNC_REQ` / `ACTION_RELAY_STOP` / `ACTION_STATUS` 实施基于系统 `PendingIntent` 创建者包名与真实 UID 白名单（及 Android 14+ `getSentFromPackage` / `getSentFromUid`）的严格核验，并将系统亮灭屏、字号变更与省电广播全部收紧为 `RECEIVER_NOT_EXPORTED` 非导出隔离，彻底阻断其他应用伪造广播篡改配置或触发暂停代理。
 - **v52**：彻底移除云更新模块、`ApkProvider` 以及 `INTERNET` / `REQUEST_INSTALL_PACKAGES` 权限，全包实现**零权限申请、零网络代码 100% 纯本地离线运行**。
 - **v51**：磁吸徽章转盘两侧升级为原生硬件级 Alpha 透明渐隐裁切（切换任意主题色均零色差块），修复滑动未停稳切换外观时徽章回跳；将星河岛状态回调统一串行化至工作线程并在 `NOT_CONNECTED` 时自动复位重连；新增系统字体与显示大小调整后自动重新计算胶囊挖孔对称与卡片 `50.00%` 居中留白；优化大字号下首页主卡双胶囊弹性防挤压排版；修复 Root 静默自更新 8 秒兜底过早误弹系统安装器的问题并增加下载包名校验。

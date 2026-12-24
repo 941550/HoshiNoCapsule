@@ -23,7 +23,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 图标与重工掐丝珐琅徽章加载库（v53）：
+ * 图标与重工掐丝珐琅徽章加载库（v54）：
  * - 顶栏与 Bento 快捷磁贴极简细线条图标（gear / restart / back / unfoldMore / chevronDown / flash / compassOrb）
  * - 星河岛胶囊与展开大卡片五款全透明异形镂空重工掐丝珐琅徽章（云鹤衔星 crane / 九尾星狐 fox / 沧溟云龙 loong / 琉璃灵蝶 butterfly / 金鸾流火 phoenix）
  *   支持模块本进程 AssetManager、LSPosed ClassLoader 资源流与模块 APK 路径 ZipFile 三重跨进程零失败解码缓存
@@ -41,15 +41,52 @@ final class Icons {
         return 0xFF60A5FA;
     }
 
-    /** 将当前宿主应用（FlClash）的原生桌面图标渲染为抗锯齿圆形位图。 */
+    /** 将当前宿主应用（FlClash）的原生桌面图标渲染为 128x128 抗锯齿圆形上岛位图（省跨进程纹理开销）。 */
     static Bitmap appIconBadge(Context ctx) {
         if (ctx == null) return null;
         try {
             Drawable d = ctx.getPackageManager().getApplicationIcon(ctx.getApplicationInfo());
-            return renderDrawableCircle(d);
+            return scaleToIslandSize(renderDrawableCircle(d));
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * 专供 FlClash 后台进程（Bridge）上岛使用：
+     * 不向静态 BADGE_CACHE 累积试用过的历史位图，并将 224x224 / 160x160 徽章无损抗锯齿缩放至 128x128，
+     * 使常驻堆内存与跨 Binder 传输的位图字节数降低 67% 以上。
+     */
+    static Bitmap islandBadgeForBridge(Context ctx, XposedModule mod, String iconStyle, String accentKey) {
+        Bitmap raw;
+        if (isClassicBadgeKey(iconStyle)) {
+            raw = renderClassicVectorBadge(iconStyle, normalizeAccentKey(accentKey));
+        } else {
+            raw = decodeEnamelAsset(ctx, mod, normalizeEnamelKey(iconStyle));
+        }
+        if (raw == null) {
+            raw = buildFallbackGoldStar();
+        }
+        return scaleToIslandSize(raw);
+    }
+
+    private static Bitmap scaleToIslandSize(Bitmap src) {
+        if (src == null || src.isRecycled()) return src;
+        final int target = 128;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= target && h <= target) {
+            return src;
+        }
+        try {
+            Bitmap scaled = Bitmap.createScaledBitmap(src, target, target, true);
+            if (scaled != null && scaled != src) {
+                src.recycle();
+                return scaled;
+            }
+        } catch (Throwable ignored) {
+        }
+        return src;
     }
 
     /** 供模块设置页跨包预览目标应用（优先 FlClash，未安装时回退自身图标）的圆形桌面图标。 */

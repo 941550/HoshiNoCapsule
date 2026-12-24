@@ -32,6 +32,7 @@ import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -407,6 +408,19 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
+    static boolean isSatelliteRingEnabled(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getBoolean("satellite_ring", true);
+    }
+
+    static void setSatelliteRingEnabled(Context c, boolean enabled) {
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("satellite_ring", enabled)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
     static boolean isCenterCardText(Context c) {
         return c.getSharedPreferences("ui", Context.MODE_PRIVATE)
                 .getBoolean("center_card_text", true);
@@ -488,6 +502,7 @@ final class Ui {
         i.putExtra("dashboard_metrics", getDashboardMetrics(c));
         i.putExtra("dashboard_icon", getDashboardIcon(c));
         i.putExtra("accent_key", getAccent(c));
+        i.putExtra("satellite_ring", isSatelliteRingEnabled(c));
         i.putExtra("center_card_text", isCenterCardText(c));
         i.putExtra("card_text_pos_bp", getCardTextPosBp(c));
     }
@@ -589,17 +604,26 @@ final class Ui {
 
     // ─────────────────────── 极光棱镜（Preset 3）底层动态极光底幕 & 光学玻璃渲染 ───────────────────────
 
-    /** 将页面 ScrollView 挂载到带三色呼吸流动极光球的液态底幕容器中。 */
+    /** 将页面 ScrollView 挂载到带三色呼吸流动极光球的液态底幕容器中（支持触摸/滚动唤醒与 15 秒静止休眠）。 */
     FrameLayout wrapWithAmbientStage(Context c, ScrollView scroll) {
-        FrameLayout stage = new FrameLayout(c);
+        final LiquidAmbientView ambient = new LiquidAmbientView(c, bgBase, orbColors);
+        FrameLayout stage = new FrameLayout(c) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                ambient.notifyUserInteraction();
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         stage.setBackgroundColor(bgBase);
-        LiquidAmbientView ambient = new LiquidAmbientView(c, bgBase, orbColors);
         stage.addView(ambient, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         scroll.setBackgroundColor(Color.TRANSPARENT);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
+        if (Build.VERSION.SDK_INT >= 23) {
+            scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> ambient.notifyUserInteraction());
+        }
         stage.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -700,17 +724,21 @@ final class Ui {
         }
     }
 
-    /** 底层三色呼吸液态极光球：仅在前台可见且未开启省电模式/关闭系统动画时缓动，其余场景自动定格为零功耗静态极光。 */
+    /** 底层三色呼吸液态极光球：预计算 dp 零分配绘制，无操作满 15 秒或省电模式时平滑定格为 0 FPS 静态极光，触摸即刻无缝续播。 */
     private static final class LiquidAmbientView extends View {
+        private static final long IDLE_FREEZE_MS = 15000L;
+
         private final int baseColor;
         private final int[] orbs;
         private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final long birthElapsed = SystemClock.elapsedRealtime();
         private boolean running = false;
         private boolean powerReceiverRegistered = false;
-        private float frozenPhaseSec = 0f;
+        private float phaseBaseSec = 0f;
+        private long phaseAnchorElapsed = SystemClock.elapsedRealtime();
+        private long lastInteractionElapsed = SystemClock.elapsedRealtime();
 
         private float r1, r2, r3;
+        private float d1x, d1y, d2x, d2y, d3x, d3y;
         private RadialGradient g1, g2, g3;
         private int lastW = -1;
 
@@ -747,12 +775,41 @@ final class Ui {
             return true;
         }
 
+        void notifyUserInteraction() {
+            long now = SystemClock.elapsedRealtime();
+            lastInteractionElapsed = now;
+            if (!running) {
+                updateRunning();
+            }
+        }
+
+        private float currentPhaseSec(long nowElapsed) {
+            if (!running) {
+                return phaseBaseSec;
+            }
+            return phaseBaseSec + Math.max(0L, nowElapsed - phaseAnchorElapsed) / 1000f;
+        }
+
+        private void freezeAt(long nowElapsed) {
+            if (running) {
+                phaseBaseSec = currentPhaseSec(nowElapsed);
+                running = false;
+            }
+        }
+
         private void ensureShaders(int w) {
             if (w == lastW && g1 != null) return;
             lastW = w;
-            r1 = Math.max(dp(getContext(), 210), w * 0.62f);
-            r2 = Math.max(dp(getContext(), 195), w * 0.56f);
-            r3 = Math.max(dp(getContext(), 225), w * 0.66f);
+            Context ctx = getContext();
+            r1 = Math.max(dp(ctx, 210), w * 0.62f);
+            r2 = Math.max(dp(ctx, 195), w * 0.56f);
+            r3 = Math.max(dp(ctx, 225), w * 0.66f);
+            d1x = dp(ctx, 58);
+            d1y = dp(ctx, 72);
+            d2x = dp(ctx, 66);
+            d2y = dp(ctx, 56);
+            d3x = dp(ctx, 48);
+            d3y = dp(ctx, 68);
             g1 = new RadialGradient(0f, 0f, r1,
                     new int[]{orbs[0], withAlpha(orbs[0], ((orbs[0] >>> 24) * 38) / 100), 0x00000000},
                     new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
@@ -798,19 +855,25 @@ final class Ui {
         @Override
         protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
+            if (visibility == VISIBLE) {
+                lastInteractionElapsed = SystemClock.elapsedRealtime();
+            }
             updateRunning();
         }
 
         private void updateRunning() {
+            long now = SystemClock.elapsedRealtime();
+            boolean notIdle = (now - lastInteractionElapsed) < IDLE_FREEZE_MS;
             boolean shouldRun = isAttachedToWindow()
                     && getWindowVisibility() == VISIBLE
+                    && notIdle
                     && shouldAnimateAmbient(getContext());
             if (shouldRun && !running) {
+                phaseAnchorElapsed = now;
                 running = true;
                 postInvalidateOnAnimation();
             } else if (!shouldRun && running) {
-                frozenPhaseSec = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
-                running = false;
+                freezeAt(now);
             }
         }
 
@@ -822,28 +885,28 @@ final class Ui {
             if (w <= 0 || h <= 0) return;
             ensureShaders(w);
 
-            boolean allowAnim = running && shouldAnimateAmbient(getContext());
-            if (!allowAnim && running) {
-                frozenPhaseSec = (SystemClock.elapsedRealtime() - birthElapsed) / 1000f;
-                running = false;
+            long now = SystemClock.elapsedRealtime();
+            if (running && (!shouldAnimateAmbient(getContext())
+                    || (now - lastInteractionElapsed) >= IDLE_FREEZE_MS)) {
+                freezeAt(now);
             }
 
-            float t = allowAnim ? ((SystemClock.elapsedRealtime() - birthElapsed) / 1000f) : frozenPhaseSec;
+            float t = currentPhaseSec(now);
             float s1 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 5.5)));
             float s2 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 6.5) + 1.3));
             float s3 = (float) (0.5 + 0.5 * Math.sin(t * (Math.PI / 7.5) + 2.6));
 
             drawOrb(canvas, g1, r1,
-                    w * 0.08f + dp(getContext(), 58) * s1,
-                    h * 0.06f + dp(getContext(), 72) * s1,
+                    w * 0.08f + d1x * s1,
+                    h * 0.06f + d1y * s1,
                     1.0f + 0.11f * s1);
             drawOrb(canvas, g2, r2,
-                    w * 0.94f - dp(getContext(), 66) * s2,
-                    h * 0.42f + dp(getContext(), 56) * s2,
+                    w * 0.94f - d2x * s2,
+                    h * 0.42f + d2y * s2,
                     1.02f - 0.08f * s2);
             drawOrb(canvas, g3, r3,
-                    w * 0.24f + dp(getContext(), 48) * s3,
-                    h * 0.90f - dp(getContext(), 68) * s3,
+                    w * 0.24f + d3x * s3,
+                    h * 0.90f - d3y * s3,
                     1.0f + 0.10f * s3);
 
             if (running) {

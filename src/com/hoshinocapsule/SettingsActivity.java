@@ -58,6 +58,8 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v54", "副岛实时网速负载环 & 内存纹理瘦身优化",
+                    "新增星河岛原生「副岛网速负载环」及独立开关（方案 A：有音乐/计时器抢占主岛退居右侧小圆球时，外圈按 5% 防抖步进动态点亮主题色进度环，待机 < 16 KB/s 自动隐环恢复满幅徽章，并与置顶预览台实时联动）；FlClash 后台改为单槽 128×128 徽章缓存（跨进程纹理体积直降 67%）；全套桌面图标无损升级透明 WebP 大幅缩减安装包体积；磁吸徽章转盘升级双卡差量刷新，极光底幕支持预计算 dp 与 15 秒静止零功耗休眠；补齐 isFirstPackage 校验、Emoji 代理对安全裁剪与非阻塞暂停调度。"},
             {"v53", "跨进程广播身份鉴权 & 接收器权限收紧",
                     "收紧跨进程广播安全边界：系统亮灭屏与字号配置广播迁移至 RECEIVER_NOT_EXPORTED 非导出隔离接收器；SystemUI、FlClash 与模块主界面之间的全部跨进程定向广播均新增基于系统 ActivityManagerService 不可伪造 PendingIntent 凭据与 UID 白名单的双向发送方身份校验（Android 14+ 叠加 getSentFromPackage / getSentFromUid 原生核验），彻底阻断同设备其他应用伪造广播篡改配置或误触发暂停代理。"},
             {"v52", "纯离线零权限纯净版",
@@ -185,7 +187,8 @@ public class SettingsActivity extends Activity {
     private FrameLayout stageInteractiveZone;
     private LinearLayout stageCapsRow;
     private LinearLayout stageMainPill;
-    private LinearLayout stageSubPill;
+    private FrameLayout stageSubPill;
+    private SatelliteRingView stageSubPillRingView;
     private LinearLayout stageExpBox;
     private ImageView stageCapIconView;
     private ImageView stageSubPillIconView;
@@ -220,6 +223,7 @@ public class SettingsActivity extends Activity {
     private TextView capsuleModeValueTv;
     private LinearLayout capAlignBlock;
     private TextView capAlignValueTv;
+    private Ui.LiquidSwitchView satelliteRingSwitch;
     private TextView cardStyleValueTv;
     private LinearLayout dashMetricsBlock;
     private TextView dashMetricsValueTv;
@@ -520,6 +524,36 @@ public class SettingsActivity extends Activity {
         capAlignBlock.addView(capAlignRow);
         capAlignBlock.setVisibility("both".equals(initCapMode) ? View.VISIBLE : View.GONE);
         typoCard.addView(capAlignBlock);
+
+        typoCard.addView(ui.dividerView(this));
+
+        // 退居右侧副岛小圆球时的实时网速负载环开关（方案 A：闲置自动隐环 · 有网速动态亮环）
+        boolean satRingEnabled = Ui.isSatelliteRingEnabled(this);
+        LinearLayout satRingRow = new LinearLayout(this);
+        satRingRow.setOrientation(LinearLayout.HORIZONTAL);
+        satRingRow.setGravity(Gravity.CENTER_VERTICAL);
+        satRingRow.setPadding(dp(2), dp(11.5f), dp(2), dp(11.5f));
+
+        LinearLayout satRingTextCol = new LinearLayout(this);
+        satRingTextCol.setOrientation(LinearLayout.VERTICAL);
+        satRingTextCol.setPadding(0, 0, dp(10), 0);
+        satRingTextCol.addView(ui.text(this, "副岛网速负载环", 15.2f, ui.text, false));
+        TextView satRingDesc = ui.text(this, "退居右侧小圆球时外圈显示实时网速光环，待机自动隐环", 11.4f, ui.sub, false);
+        satRingDesc.setPadding(0, dp(2.5f), 0, 0);
+        satRingTextCol.addView(satRingDesc);
+        satRingRow.addView(satRingTextCol, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        satelliteRingSwitch = new Ui.LiquidSwitchView(
+                this, ui.dark, ui.dark ? ui.accent : ui.accentFill, satRingEnabled);
+        satelliteRingSwitch.setOnChangeListener(checked -> {
+            Ui.performTickHaptic(satelliteRingSwitch);
+            Ui.setSatelliteRingEnabled(this, checked);
+            ensureStageActiveAndExpanded(false);
+        });
+        satRingRow.setOnClickListener(v -> satelliteRingSwitch.toggle());
+        satRingRow.addView(satelliteRingSwitch);
+        typoCard.addView(satRingRow);
 
         typoCard.addView(ui.dividerView(this));
 
@@ -911,23 +945,31 @@ public class SettingsActivity extends Activity {
         void onScrollFraction(float fraction);
     }
 
+    private void updateSingleCarouselCard(int k, boolean on,
+                                          LinearLayout[] dockItems, TextView[] dockNames, TextView[] dockSeries) {
+        if (k < 0 || k >= dockItems.length) return;
+        applyCarouselItemStyle(dockItems[k], on);
+        dockNames[k].setTextColor(on ? ui.accent : ui.text);
+        dockSeries[k].setTextColor(on ? ui.accent : ui.sub);
+        applySeriesChipStyle(dockSeries[k], on);
+    }
+
     private void onCarouselFocusUpdated(int idx, boolean settled, boolean userInitiated,
                                         LinearLayout[] dockItems, TextView[] dockNames, TextView[] dockSeries) {
         if (idx < 0 || idx >= Ui.DASH_ICON_KEYS.length) return;
-        boolean idxChanged = (idx != carouselFocusedIdx);
+        final int prevIdx = carouselFocusedIdx;
+        boolean idxChanged = (idx != prevIdx);
         carouselFocusedIdx = idx;
 
         if (idxChanged) {
             if (userInitiated && badgeCarouselView != null) {
                 Ui.performTickHaptic(badgeCarouselView);
             }
-            for (int k = 0; k < dockItems.length; k++) {
-                boolean on = (k == idx);
-                applyCarouselItemStyle(dockItems[k], on);
-                dockNames[k].setTextColor(on ? ui.accent : ui.text);
-                dockSeries[k].setTextColor(on ? ui.accent : ui.sub);
-                applySeriesChipStyle(dockSeries[k], on);
+            // 双卡差量刷新：仅更新旧焦点与新焦点 2 张卡片，消除全量 11 卡遍历重建 Drawable 的开销
+            if (prevIdx >= 0 && prevIdx < dockItems.length && prevIdx != idx) {
+                updateSingleCarouselCard(prevIdx, false, dockItems, dockNames, dockSeries);
             }
+            updateSingleCarouselCard(idx, true, dockItems, dockNames, dockSeries);
             if (dockActiveDescTv != null) {
                 dockActiveDescTv.setText(Ui.DASH_ICON_NAMES[idx] + " · " + Ui.DASH_ICON_DESCS[idx]);
             }
@@ -2017,14 +2059,17 @@ public class SettingsActivity extends Activity {
         stageMainPill.setOnClickListener(expandFromCapsuleClick);
         stageCapsRow.addView(stageMainPill);
 
-        stageSubPill = new LinearLayout(this);
-        stageSubPill.setGravity(Gravity.CENTER);
+        stageSubPill = new FrameLayout(this);
         int subPillPx = dp(30);
         stageSubPill.setBackground(ui.roundRing(0xE00A0C12, subPillPx / 2f, Math.max(1, dp(0.9f)), 0x2EFFFFFF));
+        stageSubPillRingView = new SatelliteRingView(this);
+        stageSubPill.addView(stageSubPillRingView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         stageSubPillIconView = new ImageView(this);
         stageSubPillIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int subIconPx = dp(22);
-        stageSubPill.addView(stageSubPillIconView, new LinearLayout.LayoutParams(subIconPx, subIconPx));
+        stageSubPill.addView(stageSubPillIconView, new FrameLayout.LayoutParams(
+                subIconPx, subIconPx, Gravity.CENTER));
         stageSubPill.setOnClickListener(expandFromCapsuleClick);
         LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(subPillPx, subPillPx);
         splp.leftMargin = dp(6.5f);
@@ -2508,8 +2553,25 @@ public class SettingsActivity extends Activity {
             if (stageSubPill != null) stageSubPill.setVisibility(View.GONE);
         } else {
             stageCapIconView.setVisibility(View.VISIBLE);
-            if (stageSubPill != null) stageSubPill.setVisibility(View.VISIBLE);
             String capMode = Ui.getCapsuleMode(this);
+            if (stageSubPill != null) {
+                stageSubPill.setVisibility(View.VISIBLE);
+                int satStep = Ui.isSatelliteRingEnabled(this)
+                        ? Bridge.computeSatelliteStep(capMode, upRaw, downRaw)
+                        : 0;
+                if (stageSubPillRingView != null) {
+                    stageSubPillRingView.setRingState(satStep > 0 ? (satStep * 0.05f) : 0f, islandAccent);
+                }
+                if (stageSubPillIconView != null) {
+                    int targetIconPx = dp(satStep > 0 ? 17.5f : 22f);
+                    FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) stageSubPillIconView.getLayoutParams();
+                    if (ilp != null && (ilp.width != targetIconPx || ilp.height != targetIconPx)) {
+                        ilp.width = targetIconPx;
+                        ilp.height = targetIconPx;
+                        stageSubPillIconView.setLayoutParams(ilp);
+                    }
+                }
+            }
             String upDisp = "↑\u2009" + upRaw;
             String downDisp = "↓\u2009" + downRaw;
             if ("down".equals(capMode)) {
@@ -2600,6 +2662,52 @@ public class SettingsActivity extends Activity {
         }
 
         updateStageExpTextPositions();
+    }
+
+    /** 置顶预览台右侧副岛小圆球外圈实时进度环渲染层（1:1 对应 SDK Satellite.progress 方案 A）。 */
+    private static final class SatelliteRingView extends View {
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF arcBounds = new RectF();
+        private final float insetPx;
+        private float fraction = 0f;
+        private int accentColor = 0xFF60A5FA;
+
+        SatelliteRingView(Context c) {
+            super(c);
+            float density = c.getResources().getDisplayMetrics().density;
+            float strokePx = Math.max(2f, 2.1f * density);
+            this.insetPx = strokePx * 0.5f + 1.35f * density;
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeWidth(strokePx);
+            trackPaint.setColor(0x29FFFFFF);
+
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeWidth(strokePx);
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+            arcPaint.setColor(accentColor);
+        }
+
+        void setRingState(float frac, int color) {
+            float clean = (frac <= 0f || Float.isNaN(frac)) ? 0f : Math.min(1f, frac);
+            if (Math.abs(clean - this.fraction) > 0.001f || color != this.accentColor) {
+                this.fraction = clean;
+                this.accentColor = color;
+                arcPaint.setColor(color);
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (fraction <= 0f) return;
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            arcBounds.set(insetPx, insetPx, w - insetPx, h - insetPx);
+            canvas.drawOval(arcBounds, trackPaint);
+            canvas.drawArc(arcBounds, -90f, 360f * fraction, false, arcPaint);
+        }
     }
 
     private View buildStageTile(String labelStr, String valStr, float valSp, TextView[] outValueHolder) {

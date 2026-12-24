@@ -94,10 +94,12 @@ final class FlClashHook {
                     .intercept(chain -> {
                         Object result = chain.proceed();
                         try {
+                            Object tagArg = chain.getArg(0);
                             Object idArg = chain.getArg(1);
                             Object notifArg = chain.getArg(2);
                             if (idArg instanceof Integer && notifArg instanceof Notification) {
-                                Bridge.onNotificationPosted((Integer) idArg, (Notification) notifArg);
+                                String tagStr = (tagArg instanceof String) ? (String) tagArg : null;
+                                Bridge.onNotificationPosted(tagStr, (Integer) idArg, (Notification) notifArg);
                             }
                         } catch (Throwable t) {
                             module.log(6, IslandModule.TAG, "nm notify err", t);

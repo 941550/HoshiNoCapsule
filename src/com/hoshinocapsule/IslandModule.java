@@ -20,11 +20,14 @@ public class IslandModule extends XposedModule {
     public static final String ACTION_RELAY_STOP = "com.hoshinocapsule.RELAY_STOP";
 
     /** 模块统一版本号（清单、云更新与界面共用）。 */
-    public static final int VERSION_CODE = 53;
-    public static final String VERSION_NAME = "53";
+    public static final int VERSION_CODE = 54;
+    public static final String VERSION_NAME = "54";
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        if (!param.isFirstPackage()) {
+            return;
+        }
         String pkg = param.getPackageName();
         if (!SYSTEMUI.equals(pkg) && !FLCLASH.equals(pkg)) {
             return;

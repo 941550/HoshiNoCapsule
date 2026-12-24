@@ -39,6 +39,7 @@ import com.astraisland.sdk.MirrorCard;
 import com.astraisland.sdk.MirrorSide;
 import com.astraisland.sdk.Outro;
 import com.astraisland.sdk.Priority;
+import com.astraisland.sdk.Satellite;
 import com.astraisland.sdk.TextButton;
 import io.github.libxposed.api.XposedModule;
 import java.io.FileInputStream;
@@ -72,8 +73,14 @@ final class Bridge {
     private static final String KEY_DASHBOARD_METRICS = "dashboard_metrics";
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
+    private static final String KEY_SATELLITE_RING = "satellite_ring";
     private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
     private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
+
+    /** 副岛小圆球实时网速负载环（方案 A）：16 KB/s 起亮环，10 MB/s 满环，按 5%（1/20）步进防抖。 */
+    private static final long SAT_IDLE_THRESHOLD_BPS = 16L * 1024L;
+    private static final double SAT_MIN_LOG = Math.log(16.0 * 1024.0);
+    private static final double SAT_MAX_LOG = Math.log(10.0 * 1024.0 * 1024.0);
 
     private static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
     private static final long UI_LEASE_MS = 8000L;
@@ -149,6 +156,8 @@ final class Bridge {
     private static volatile String dashboardIcon = "crane";
     /** 当前主题色："blue" / "violet" / "cyan" / "pink"。 */
     private static volatile String accentKey = "blue";
+    /** 退居副岛小圆球时是否按实时流量显示外圈负载进度环（方案 A：闲置自动隐环，默认 true）。 */
+    private static volatile boolean satelliteRing = true;
     /** 是否启用展开大卡片顶部配置名与副标题整卡水平居中/定位（默认 true）。 */
     private static volatile boolean centerCardText = true;
     /** 展开大卡片文字按整卡宽度定位百分比（万分比基点：5000 = 50.00% 整卡绝对正中）。 */
@@ -159,6 +168,7 @@ final class Bridge {
     private static volatile String lastTitle = "FlClash";
     private static volatile String lastText = "";
     private static volatile int lastNotificationId = -1;
+    private static volatile String lastNotificationTag = null;
     private static volatile String lastActionLabel = null;
     private static volatile PendingIntent lastActionIntent = null;
 
@@ -317,6 +327,7 @@ final class Bridge {
             dashboardMetrics = normalizeDashMetrics(sp.getString(KEY_DASHBOARD_METRICS, "all"));
             dashboardIcon = normalizeDashIcon(sp.getString(KEY_DASHBOARD_ICON, "crane"));
             accentKey = normalizeAccent(sp.getString(KEY_ACCENT, "blue"));
+            satelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
             centerCardText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
             cardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
         } catch (Throwable ignored) {
@@ -467,6 +478,14 @@ final class Bridge {
                 changed = true;
             }
         }
+        if (intent.hasExtra(KEY_SATELLITE_RING)) {
+            boolean sat = intent.getBooleanExtra(KEY_SATELLITE_RING, true);
+            if (sat != satelliteRing) {
+                satelliteRing = sat;
+                if (ed != null) ed.putBoolean(KEY_SATELLITE_RING, sat);
+                changed = true;
+            }
+        }
         if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
             boolean center = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
             if (center != centerCardText) {
@@ -492,20 +511,20 @@ final class Bridge {
         if (changed) {
             log("config bundle applied mode=" + capsuleMode + " align=" + capsuleAlign + " style=" + cardStyle
                     + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
-                    + " accent=" + accentKey + " center=" + centerCardText
+                    + " accent=" + accentKey + " satRing=" + satelliteRing + " center=" + centerCardText
                     + " posBp=" + cardTextPosBp);
             invalidateAndPublish();
         }
     }
 
-    /** 按需缓存重工珐琅与经典极光/二次元徽章位图（经典款包含主题色复合键，切换配色即时换肤）。 */
+    /** 单槽缓存当前生效的 128x128 上岛徽章（不向静态表累积多图，显著减轻 FlClash 堆内存与跨进程纹理体积）。 */
     private static IslandImage resolveCustomBadge(String iconStyle, String accent) {
         String key = iconStyle + "|" + accent;
         IslandImage cached = cachedBadgeImage;
         if (cached != null && key.equals(cachedBadgeKey)) {
             return cached;
         }
-        Bitmap bmp = Icons.dashboardBadge(appCtx, module, iconStyle, accent);
+        Bitmap bmp = Icons.islandBadgeForBridge(appCtx, module, iconStyle, accent);
         IslandImage built = IslandImage.picture(bmp);
         cachedBadgeImage = built;
         cachedBadgeKey = key;
@@ -760,6 +779,69 @@ final class Bridge {
         } catch (Throwable t) {
             return downText;
         }
+    }
+
+    /** 将网速文本（如 24.6KB、3.8MB、180B）解析为字节每秒（B/s），供副岛负载环与预览台共用。 */
+    static long parseRateBytesPerSec(String raw) {
+        if (raw == null || raw.isEmpty()) return 0L;
+        int split = 0;
+        int len = raw.length();
+        while (split < len) {
+            char c = raw.charAt(split);
+            if ((c >= '0' && c <= '9') || c == '.') {
+                split++;
+            } else {
+                break;
+            }
+        }
+        if (split == 0) return 0L;
+        double val;
+        try {
+            val = Double.parseDouble(raw.substring(0, split));
+        } catch (Throwable t) {
+            return 0L;
+        }
+        if (!(val > 0.0) || Double.isNaN(val) || Double.isInfinite(val)) return 0L;
+        String unit = raw.substring(split).trim().toUpperCase(Locale.US);
+        double mult = 1.0;
+        if (unit.startsWith("TB") || unit.startsWith("TIB") || "T".equals(unit)) {
+            mult = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        } else if (unit.startsWith("GB") || unit.startsWith("GIB") || "G".equals(unit)) {
+            mult = 1024.0 * 1024.0 * 1024.0;
+        } else if (unit.startsWith("MB") || unit.startsWith("MIB") || "M".equals(unit)) {
+            mult = 1024.0 * 1024.0;
+        } else if (unit.startsWith("KB") || unit.startsWith("KIB") || "K".equals(unit)) {
+            mult = 1024.0;
+        }
+        double res = val * mult;
+        if (res >= Long.MAX_VALUE) return Long.MAX_VALUE;
+        return Math.max(0L, Math.round(res));
+    }
+
+    /**
+     * 计算方案 A 副岛小圆球实时网速负载环的 5% 量化步数（0..20）：
+     * - 0 表示待机闲置（< 16 KB/s），此时不挂载 Satellite 进度环，退回原生满幅徽章；
+     * - 1..20 对应 fraction = 0.05f .. 1.00f（16 KB/s -> 10 MB/s 对数映射），严格符合 SDK ChecksKt.requireFraction 校验。
+     */
+    static int computeSatelliteStep(String mode, String upRaw, String downRaw) {
+        long activeBps;
+        if ("up".equals(mode)) {
+            activeBps = parseRateBytesPerSec(upRaw);
+        } else if ("down".equals(mode)) {
+            activeBps = parseRateBytesPerSec(downRaw);
+        } else {
+            activeBps = Math.max(parseRateBytesPerSec(downRaw), parseRateBytesPerSec(upRaw));
+        }
+        if (activeBps < SAT_IDLE_THRESHOLD_BPS) {
+            return 0;
+        }
+        double raw = (Math.log((double) activeBps) - SAT_MIN_LOG) / (SAT_MAX_LOG - SAT_MIN_LOG);
+        if (Double.isNaN(raw) || Double.isInfinite(raw)) {
+            return 0;
+        }
+        double clamped = Math.max(0.05, Math.min(1.0, raw));
+        int step = (int) Math.round(clamped * 20.0);
+        return Math.max(1, Math.min(20, step));
     }
 
     /** 判定网速是否达到高速状态（>= 1.0 MB/s），用于动态点亮胶囊右侧速率的主题强调色。 */
@@ -1090,7 +1172,17 @@ final class Bridge {
         return (c == null || c.getState() == null) ? "WAITING" : c.getState().name();
     }
 
+    private static String sanitizeNotificationTag(String tag) {
+        if (tag == null) return null;
+        String trimmed = tag.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     static void onForeground(Object service, int notificationId, Notification n) {
+        onForeground(service, null, notificationId, n);
+    }
+
+    private static void onForeground(Object service, String notificationTag, int notificationId, Notification n) {
         if (n == null) return;
         try {
             if (service != null) {
@@ -1113,13 +1205,21 @@ final class Bridge {
                 lastCpuTimeMs = Process.getElapsedCpuTime();
             }
 
+            String cleanTag = (service != null) ? null : sanitizeNotificationTag(notificationTag);
+            String prevTag = lastNotificationTag;
+            boolean sameTag = (cleanTag == null) ? (prevTag == null) : cleanTag.equals(prevTag);
+
             boolean sameRaw = wasRunning
                     && notificationId == lastNotificationId
+                    && sameTag
                     && normTitle.equals(lastTitle)
                     && text.equals(lastText);
 
             proxyRunning = true;
             lastNotificationId = notificationId;
+            if (service != null || cleanTag != null) {
+                lastNotificationTag = cleanTag;
+            }
             lastTitle = normTitle;
             lastText = text;
 
@@ -1172,12 +1272,12 @@ final class Bridge {
         }
     }
 
-    /** 兼容 NotificationManager.notify 刷新活跃前台通知：仅在代理运行且通知 ID 完全匹配时无缝接力更新。 */
-    static void onNotificationPosted(int notificationId, Notification n) {
+    /** 兼容 NotificationManager.notify 刷新活跃前台通知：仅在代理运行且通知 ID 完全匹配时无缝接力更新并记录 tag。 */
+    static void onNotificationPosted(String notificationTag, int notificationId, Notification n) {
         if (!proxyRunning || notificationId <= 0 || notificationId != lastNotificationId || n == null) {
             return;
         }
-        onForeground(null, notificationId, n);
+        onForeground(null, notificationTag, notificationId, n);
     }
 
     static void onStopForeground(Object service, String what) {
@@ -1189,6 +1289,7 @@ final class Bridge {
         pendingSleepHold = false;
         proxyStartElapsed = 0L;
         lastText = "";
+        lastNotificationTag = null;
         activeServiceRef = null;
         WORK.execute(() -> {
             try {
@@ -1286,6 +1387,7 @@ final class Bridge {
             String dMetrics = dashboardMetrics;
             String dIcon = dashboardIcon;
             String accent = accentKey;
+            boolean satRing = satelliteRing;
             boolean isDashboard = "dashboard".equals(cStyle);
             boolean isMirror = "mirror".equals(cStyle);
             boolean centerText = centerCardText;
@@ -1294,6 +1396,7 @@ final class Bridge {
             String[] speed = splitSpeed(text);
             String upRaw = speed[0].isEmpty() ? "0B" : speed[0];
             String downRaw = speed[1].isEmpty() ? "0B" : speed[1];
+            int satStep = satRing ? computeSatelliteStep(mode, upRaw, downRaw) : 0;
 
             String rawUptime = "";
             String upTileVal = "";
@@ -1320,9 +1423,11 @@ final class Bridge {
                 }
             }
 
+            String notifTag = lastNotificationTag;
             long metricsStamp = computeMetricsStamp(appCtx);
             String sig = mode + '|' + cAlign + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
-                    + accent + '|' + centerText + '|' + posBp + '|' + metricsStamp + '|' + title + '|'
+                    + accent + '|' + satRing + '|' + satStep + '|' + centerText + '|' + posBp + '|'
+                    + metricsStamp + '|' + title + '|' + (notifTag == null ? "" : notifTag) + '|'
                     + (actionLabel == null ? "" : actionLabel) + '|'
                     + ((isDashboard || isMirror)
                     ? (rawUptime + '|' + upTileVal + '|' + downTileVal + '|' + cpuTileVal + '|' + memTileVal)
@@ -1336,7 +1441,8 @@ final class Bridge {
             String downText = "↓" + downRaw;
             int accentArgb = Icons.dashboardAccentColor(accent);
 
-            Capsule.Builder capsuleBuilder = new Capsule.Builder(resolveCapsuleImage(dIcon, accent));
+            IslandImage leadImg = resolveCapsuleImage(dIcon, accent);
+            Capsule.Builder capsuleBuilder = new Capsule.Builder(leadImg);
             if ("down".equals(mode)) {
                 Integer trailColor = isHighSpeedRate(downRaw) ? Integer.valueOf(accentArgb) : null;
                 capsuleBuilder.setTrailing(CapsuleTrailing.number(trim(downText, 64), trailColor));
@@ -1350,6 +1456,13 @@ final class Bridge {
                         : trim(balanceCapsuleRightByPixel(upText, downText), 512);
                 Integer trailColor = isHighSpeedRate(downRaw) ? Integer.valueOf(accentArgb) : null;
                 capsuleBuilder.setTrailing(CapsuleTrailing.number(trailStr, trailColor));
+            }
+            if (satStep > 0) {
+                float satFrac = Math.max(0.05f, Math.min(1.0f, satStep * 0.05f));
+                if (!Float.isNaN(satFrac) && !Float.isInfinite(satFrac)) {
+                    capsuleBuilder.setSatellite(
+                            Satellite.progress(satFrac, leadImg, Integer.valueOf(accentArgb)));
+                }
             }
             Capsule capsule = capsuleBuilder.build();
 
@@ -1440,7 +1553,11 @@ final class Bridge {
             }
             int notifId = lastNotificationId;
             if (notifId > 0) {
-                builder.setOwnNotification(notifId);
+                if (notifTag != null && !notifTag.isEmpty()) {
+                    builder.setOwnNotification(notifId, notifTag);
+                } else {
+                    builder.setOwnNotification(notifId);
+                }
             }
             if (openIntent == null) {
                 refreshOpenIntent();
@@ -1504,10 +1621,11 @@ final class Bridge {
                     sendFallbackPendingIntent();
                     return;
                 }
-                Thread.sleep(450L);
-                if (proxyRunning) {
-                    sendFallbackPendingIntent();
-                }
+                WORK.schedule(() -> {
+                    if (proxyRunning) {
+                        sendFallbackPendingIntent();
+                    }
+                }, 450L, TimeUnit.MILLISECONDS);
             } catch (Throwable e) {
                 log("sendStopAction err: " + e);
             }
@@ -1539,9 +1657,15 @@ final class Bridge {
         }
     }
 
+    /** 按 UTF-16 安全上限裁剪字符串：若截断点落在 Emoji 高代理项上则自动退一位，防止跨进程出现乱码方块。 */
     private static String trim(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max);
+        if (s == null || max <= 0) return "";
+        if (s.length() <= max) return s;
+        int end = max;
+        if (Character.isHighSurrogate(s.charAt(end - 1))) {
+            end--;
+        }
+        return end <= 0 ? "" : s.substring(0, end);
     }
 
     static String[] splitSpeed(String text) {

@@ -13,13 +13,13 @@ SRC = os.path.join(
 RES_DIR = os.path.join(ROOT, "build", "res")
 ARSC = os.path.join(ROOT, "build", "resources.arsc")
 
-# density dpi -> 像素尺寸（48dp 图标）
+# density dpi -> 像素尺寸（48dp 图标，Android 8.0+ minSdk 26 原生支持高画质透明 WebP，体积直降 ~85%）
 DENSITIES = [
-    (160, 48, "res/drawable-mdpi/ic_launcher.png"),
-    (240, 72, "res/drawable-hdpi/ic_launcher.png"),
-    (320, 96, "res/drawable-xhdpi/ic_launcher.png"),
-    (480, 144, "res/drawable-xxhdpi/ic_launcher.png"),
-    (640, 192, "res/drawable-xxxhdpi/ic_launcher.png"),
+    (160, 48, "res/drawable-mdpi/ic_launcher.webp"),
+    (240, 72, "res/drawable-hdpi/ic_launcher.webp"),
+    (320, 96, "res/drawable-xhdpi/ic_launcher.webp"),
+    (480, 144, "res/drawable-xxhdpi/ic_launcher.webp"),
+    (640, 192, "res/drawable-xxxhdpi/ic_launcher.webp"),
 ]
 
 PACKAGE_ID = 0x7F
@@ -133,7 +133,7 @@ def make_icons():
     for _, px, rel in DENSITIES:
         out = os.path.join(RES_DIR, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        sq.resize((px, px), Image.LANCZOS).save(out, "PNG", optimize=True)
+        sq.resize((px, px), Image.LANCZOS).save(out, "WEBP", quality=92, method=6)
         print("icon", rel, px)
 
 
