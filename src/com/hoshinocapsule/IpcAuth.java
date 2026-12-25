@@ -143,9 +143,12 @@ final class IpcAuth {
     private static boolean matchesPackageUid(Context ctx, String pkg, int uid) {
         try {
             int installedUid = ctx.getPackageManager().getPackageUid(pkg, 0);
-            return installedUid == uid;
-        } catch (PackageManager.NameNotFoundException e) {
-            // 若受限于 Android 11+ 包可见性未能在本地 PM 查到，则依赖 AMS 内核签发的 creatorPkg + 合法应用/系统 UID
+            if (installedUid > 0) {
+                return installedUid == uid;
+            }
+            return uid >= 1000;
+        } catch (PackageManager.NameNotFoundException | SecurityException e) {
+            // 若宿主进程被禁读取应用列表、空白通行证或 HMA 隐藏包可见性，依赖 AMS 内核签发的不可伪造 creatorPkg + 真实 UID
             return uid >= 1000;
         } catch (Throwable t) {
             return false;

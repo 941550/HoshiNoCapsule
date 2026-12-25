@@ -8,6 +8,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
@@ -41,10 +44,11 @@ import com.astraisland.sdk.Outro;
 import com.astraisland.sdk.Priority;
 import com.astraisland.sdk.Satellite;
 import com.astraisland.sdk.TextButton;
+import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.io.FileInputStream;
 import java.lang.ref.WeakReference;
-import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -84,12 +88,14 @@ final class Bridge {
 
     private static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
     private static final long UI_LEASE_MS = 8000L;
-    /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收幽灵胶囊）。 */
-    private static final long STALE_TIMEOUT_MS = 25000L;
-    /** 网速完全静止时的亮屏保活续期周期（同时在入口短路其余每秒通知回调，零线程派发）。 */
-    private static final long IDLE_HEARTBEAT_MS = 10000L;
-    /** 四格仪表盘在网速完全静止时的 CPU/内存低频采样与保活周期。 */
-    private static final long IDLE_DASH_ALL_HEARTBEAT_MS = 4000L;
+    /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收残留胶囊）。 */
+    private static final long STALE_TIMEOUT_MS = 30000L;
+    /** 网速静止时的亮屏保活续期周期（其余每秒通知回调在入口直接短路）。 */
+    private static final long IDLE_HEARTBEAT_MS = 15000L;
+    /** 含 CPU/内存仪表盘在网速静止时的低频采样与保活周期。 */
+    private static final long IDLE_DASH_ALL_HEARTBEAT_MS = 12000L;
+    /** 物理内存采样最小间隔（避免每秒打开 /proc/self/statm）。 */
+    private static final long MEM_SAMPLE_INTERVAL_MS = 3000L;
     /** 星流宿主后台更新或重启断连后的亮屏低频自动自愈重绑间隔。 */
     private static final long AUTO_RECONNECT_INTERVAL_MS = 15000L;
 
@@ -108,19 +114,52 @@ final class Bridge {
     private static final float CARD_TITLE_SP = 18.0f;
     private static final float CARD_SUBTITLE_SP = 14.5f;
 
-    private static final ScheduledExecutorService WORK = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "HoshiNoCapsule");
-        t.setDaemon(true);
-        return t;
-    });
+    private static volatile ScheduledExecutorService workExec;
     private static final AtomicBoolean RETRY_SCHEDULED = new AtomicBoolean(false);
 
-    /** 仅在单线程 WORK 上复用的文字测量画笔、空白宽度缓存与求解缓冲数组，彻底消除每秒 GC 分配。 */
-    private static final Paint CAPSULE_PAINT = createMeasurePaint(true);
-    private static final Paint TITLE_PAINT = createMeasurePaint(true);
-    private static final Paint SUB_PAINT = createMeasurePaint(false);
+    /** 按需初始化工作线程池，避免模块 UI 进程调用工具方法时无意义创建后台线程。 */
+    private static ScheduledExecutorService work() {
+        ScheduledExecutorService w = workExec;
+        if (w == null) {
+            synchronized (Bridge.class) {
+                w = workExec;
+                if (w == null) {
+                    w = Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = new Thread(r, "HoshiNoCapsule");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    workExec = w;
+                }
+            }
+        }
+        return w;
+    }
+
+    /** 仅在单线程 work() 上懒加载并复用的文字测量画笔与缓冲，减少跨进程类加载与每秒分配开销。 */
+    private static Paint capsulePaint;
+    private static Paint titlePaint;
+    private static Paint subPaint;
     private static final int[] SPACE_COUNTS_BUF = new int[3];
     private static final int[] SPACE_COUNTS_BUF_2 = new int[3];
+    private static final byte[] STATM_BUF = new byte[96];
+    private static final String[] WORK_SPEED_BUF = new String[]{"", ""};
+    private static final StringBuilder SIG_SB = new StringBuilder(192);
+
+    private static Paint getCapsulePaint() {
+        if (capsulePaint == null) capsulePaint = createMeasurePaint(true);
+        return capsulePaint;
+    }
+
+    private static Paint getTitlePaint() {
+        if (titlePaint == null) titlePaint = createMeasurePaint(true);
+        return titlePaint;
+    }
+
+    private static Paint getSubPaint() {
+        if (subPaint == null) subPaint = createMeasurePaint(false);
+        return subPaint;
+    }
 
     private static float cachedCapPxSize = -1f;
     private static float cachedCapFigW, cachedCapSpW, cachedCapHairW;
@@ -130,6 +169,7 @@ final class Bridge {
     private static float cachedSubFigW, cachedSubSpW, cachedSubHairW;
 
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
+    private static final AtomicBoolean PM_FALLBACK_HOOKED = new AtomicBoolean(false);
 
     private static volatile XposedModule module;
     private static volatile Context appCtx;
@@ -162,6 +202,8 @@ final class Bridge {
     private static volatile boolean centerCardText = true;
     /** 展开大卡片文字按整卡宽度定位百分比（万分比基点：5000 = 50.00% 整卡绝对正中）。 */
     private static volatile int cardTextPosBp = DEFAULT_CARD_TEXT_POS_BP;
+    /** 由 SystemUI 或模块主界面真实核验的本机星流宿主 HOST_PROTOCOL（>0 表示本机确已安装星流，用于兼容禁止读取应用列表与 HMA 隐藏）。 */
+    private static volatile int verifiedHostProto = 0;
 
     private static volatile boolean proxyRunning = false;
     private static volatile long proxyStartElapsed = 0L;
@@ -175,6 +217,8 @@ final class Bridge {
     private static volatile long lastCpuSampleElapsed = 0L;
     private static volatile long lastCpuTimeMs = 0L;
     private static volatile String cachedCpuText = "0%";
+    private static volatile long lastMemSampleElapsed = 0L;
+    private static volatile String cachedMemText = "—";
 
     /** 上一帧成功投送到星流的完整渲染指纹、时间戳与运行时长分钟数。 */
     private static volatile String pushedSignature = null;
@@ -284,6 +328,7 @@ final class Bridge {
         }
         screenInteractive = queryInteractive();
         loadSavedPrefs();
+        installHostVisibilityFallback(appCtx, m);
         refreshOpenIntent();
         try {
             IslandClient c = new IslandClient(appCtx);
@@ -301,6 +346,85 @@ final class Bridge {
         }
         registerReceivers();
         requestConfigSyncFromSystemUi();
+    }
+
+    /**
+     * 免「读取应用列表」权限 & 兼容 HMA 隐藏应用列表兜底（仅作用于 FlClash 进程内查询 com.astraflow.tool）：
+     * 星河岛 SDK 的 IslandClient.connect() 前置会调 PackageManager.getPackageInfo("com.astraflow.tool", 128)，
+     * 若用户禁止了 FlClash 读取应用列表或通过 HMA 隐藏了星流，SDK 会误报 NOT_INSTALLED 并放弃连接 SystemUI。
+     * 当 SystemUI / 模块已核实本机确已安装星流（verifiedHostProto > 0）且本地查询被拦截时，补充最小协议元数据放行连接。
+     */
+    private static void installHostVisibilityFallback(Context ctx, final XposedModule mod) {
+        if (ctx == null || mod == null || !PM_FALLBACK_HOOKED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm == null) return;
+            Method target = null;
+            Class<?> cls = pm.getClass();
+            while (cls != null && cls != Object.class) {
+                try {
+                    target = cls.getDeclaredMethod("getPackageInfo", String.class, int.class);
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                    cls = cls.getSuperclass();
+                }
+            }
+            if (target == null) return;
+            mod.hook(target)
+                    .setId("hoshinocapsule_flclash_host_vis")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object pkgArg = chain.getArg(0);
+                        if (!IslandModule.ASTRAFLOW.equals(pkgArg)) {
+                            return chain.proceed();
+                        }
+                        try {
+                            Object real = chain.proceed();
+                            if (real instanceof PackageInfo) {
+                                PackageInfo pi = (PackageInfo) real;
+                                if (pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
+                                    int proto = pi.applicationInfo.metaData.getInt(
+                                            IslandModule.META_HOST_PROTOCOL, 0);
+                                    if (proto > 0) {
+                                        if (verifiedHostProto != proto) {
+                                            verifiedHostProto = proto;
+                                        }
+                                        return pi;
+                                    }
+                                }
+                            }
+                            PackageInfo fallback = buildVerifiedHostPackageInfo();
+                            return fallback != null ? fallback : real;
+                        } catch (Throwable t) {
+                            PackageInfo fallback = buildVerifiedHostPackageInfo();
+                            if (fallback != null) {
+                                return fallback;
+                            }
+                            throw t;
+                        }
+                    });
+            log("installed host visibility fallback for AstraFlow");
+        } catch (Throwable t) {
+            log("host visibility fallback skip: " + t);
+        }
+    }
+
+    private static PackageInfo buildVerifiedHostPackageInfo() {
+        int proto = verifiedHostProto;
+        if (proto <= 0) {
+            return null;
+        }
+        PackageInfo pi = new PackageInfo();
+        pi.packageName = IslandModule.ASTRAFLOW;
+        ApplicationInfo ai = new ApplicationInfo();
+        ai.packageName = IslandModule.ASTRAFLOW;
+        Bundle meta = new Bundle();
+        meta.putInt(IslandModule.META_HOST_PROTOCOL, proto);
+        ai.metaData = meta;
+        pi.applicationInfo = ai;
+        return pi;
     }
 
     private static void requestConfigSyncFromSystemUi() {
@@ -330,6 +454,7 @@ final class Bridge {
             satelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
             centerCardText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
             cardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
+            verifiedHostProto = Math.max(0, sp.getInt(IslandModule.KEY_HOST_PROTO, 0));
         } catch (Throwable ignored) {
         }
     }
@@ -385,7 +510,7 @@ final class Bridge {
 
     private static void scheduleRateLimitRetry() {
         if (RETRY_SCHEDULED.compareAndSet(false, true)) {
-            WORK.schedule(() -> {
+            work().schedule(() -> {
                 RETRY_SCHEDULED.set(false);
                 if (proxyRunning && (screenInteractive || pendingSleepHold)) {
                     publishNow();
@@ -413,8 +538,35 @@ final class Bridge {
     }
 
     private static void applyConfigBundle(Intent intent) {
+        boolean hostProtoUpdated = false;
+        if (intent.hasExtra(IslandModule.KEY_HOST_PROTO)) {
+            int incomingProto = Math.max(0, intent.getIntExtra(IslandModule.KEY_HOST_PROTO, 0));
+            if (incomingProto != verifiedHostProto) {
+                verifiedHostProto = incomingProto;
+                hostProtoUpdated = true;
+                Context c0 = appCtx;
+                if (c0 != null) {
+                    try {
+                        c0.getSharedPreferences(BRIDGE_PREFS, Context.MODE_PRIVATE)
+                                .edit()
+                                .putInt(IslandModule.KEY_HOST_PROTO, incomingProto)
+                                .apply();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (incomingProto > 0) {
+                IslandClient c = client;
+                if (c != null && (!c.isReady() || c.getState() == IslandClient.State.NOT_INSTALLED)) {
+                    maybeAutoReconnect(SystemClock.elapsedRealtime(), true);
+                }
+            }
+        }
         long incomingTs = intent.getLongExtra(KEY_CONFIG_TS, 0L);
         if (incomingTs > 0L && localConfigTs > incomingTs) {
+            if (hostProtoUpdated) {
+                log("host_proto synced=" + verifiedHostProto);
+            }
             return;
         }
         boolean changed = false;
@@ -642,7 +794,7 @@ final class Bridge {
                     TypedValue.COMPLEX_UNIT_SP,
                     isTitle ? CARD_TITLE_SP : CARD_SUBTITLE_SP,
                     dm);
-            Paint paint = isTitle ? TITLE_PAINT : SUB_PAINT;
+            Paint paint = isTitle ? getTitlePaint() : getSubPaint();
             float figW;
             float spW;
             float hairW;
@@ -723,16 +875,16 @@ final class Bridge {
 
             float capPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, CAPSULE_RATE_SP, dm);
             if (Math.abs(capPx - cachedCapPxSize) > 0.01f) {
-                CAPSULE_PAINT.setTextSize(capPx);
-                cachedCapFigW = CAPSULE_PAINT.measureText("\u2007");
-                cachedCapSpW = CAPSULE_PAINT.measureText(" ");
-                cachedCapHairW = CAPSULE_PAINT.measureText("\u200A");
+                getCapsulePaint().setTextSize(capPx);
+                cachedCapFigW = getCapsulePaint().measureText("\u2007");
+                cachedCapSpW = getCapsulePaint().measureText(" ");
+                cachedCapHairW = getCapsulePaint().measureText("\u200A");
                 cachedCapPxSize = capPx;
             }
 
-            float leftPx = (upText == null ? 0f : CAPSULE_PAINT.measureText(upText))
+            float leftPx = (upText == null ? 0f : getCapsulePaint().measureText(upText))
                     + (CAPSULE_ICON_SLOT_DP * density);
-            float rightPx = CAPSULE_PAINT.measureText(downText);
+            float rightPx = getCapsulePaint().measureText(downText);
             float padPx = Math.min(MAX_CAPSULE_BALANCE_DP * density, leftPx - rightPx);
             if (padPx <= 0.5f) {
                 return downText;
@@ -939,25 +1091,40 @@ final class Bridge {
         }
     }
 
-    /** 读取当前 FlClash 进程真实物理内存 RSS（包含 Native Go Clash 核心内存，控制在 5 字符以内防截断）。 */
-    private static String sampleMemoryText() {
+    /** 读取当前 FlClash 进程物理内存 RSS（带 3 秒缓存与字节流零分配解析）。 */
+    private static String sampleMemoryText(long nowElapsed) {
+        long prev = lastMemSampleElapsed;
+        if (prev > 0L && (nowElapsed - prev) < MEM_SAMPLE_INTERVAL_MS) {
+            return cachedMemText;
+        }
         long bytes = 0L;
-        byte[] buf = new byte[96];
-        try (FileInputStream fis = new FileInputStream("/proc/self/statm")) {
+        synchronized (STATM_BUF) {
+            byte[] buf = STATM_BUF;
+            try (FileInputStream fis = new FileInputStream("/proc/self/statm")) {
             int n = fis.read(buf);
             if (n > 0) {
-                String s = new String(buf, 0, n, StandardCharsets.US_ASCII).trim();
-                int sp1 = s.indexOf(' ');
-                if (sp1 > 0) {
-                    int sp2 = s.indexOf(' ', sp1 + 1);
-                    String rssStr = sp2 > sp1 ? s.substring(sp1 + 1, sp2) : s.substring(sp1 + 1);
-                    long pages = Long.parseLong(rssStr.trim());
-                    if (pages > 0) {
-                        bytes = pages * PAGE_SIZE;
+                int idx = 0;
+                while (idx < n && buf[idx] <= ' ') idx++;
+                while (idx < n && buf[idx] > ' ') idx++;
+                while (idx < n && buf[idx] <= ' ') idx++;
+                long pages = 0L;
+                boolean hasDigit = false;
+                while (idx < n) {
+                    int b = buf[idx] & 0xFF;
+                    if (b >= '0' && b <= '9') {
+                        pages = pages * 10L + (b - '0');
+                        hasDigit = true;
+                        idx++;
+                    } else {
+                        break;
                     }
                 }
+                if (hasDigit && pages > 0L) {
+                    bytes = pages * PAGE_SIZE;
+                }
             }
-        } catch (Throwable ignored) {
+            } catch (Throwable ignored) {
+            }
         }
         if (bytes <= 0L) {
             try {
@@ -966,14 +1133,24 @@ final class Bridge {
             } catch (Throwable ignored) {
             }
         }
+        String out;
         if (bytes <= 0L) {
-            return "—";
+            out = "—";
+        } else {
+            long mbTenths = (bytes * 10L + 524288L) / (1024L * 1024L);
+            if (mbTenths >= 10240L) {
+                long gbTenths = (mbTenths + 51L) / 102L;
+                // 精确换算 GB 一位小数：(bytes * 10) / 1073741824
+                gbTenths = (bytes * 10L + 536870912L) / 1073741824L;
+                out = (gbTenths / 10L) + "." + (gbTenths % 10L) + "GB";
+            } else {
+                long mb = Math.max(1L, (bytes + 524288L) / (1024L * 1024L));
+                out = mb + "MB";
+            }
         }
-        double mb = bytes / (1024.0 * 1024.0);
-        if (mb >= 1024.0) {
-            return String.format(Locale.US, "%.1fGB", mb / 1024.0);
-        }
-        return Math.max(1L, Math.round(mb)) + "MB";
+        lastMemSampleElapsed = nowElapsed;
+        cachedMemText = out;
+        return out;
     }
 
     /** 四格并排时将网速精简为不超过 5 字符的紧凑格式（如 4.6KB、37KB、1.3MB），避免出现省略号。 */
@@ -1071,7 +1248,7 @@ final class Bridge {
                             publish();
                         }
                     } else if (Intent.ACTION_CONFIGURATION_CHANGED.equals(action)) {
-                        WORK.execute(() -> {
+                        work().execute(() -> {
                             cachedCapPxSize = -1f;
                             cachedTitlePxSize = -1f;
                             cachedSubPxSize = -1f;
@@ -1291,7 +1468,7 @@ final class Bridge {
         lastText = "";
         lastNotificationTag = null;
         activeServiceRef = null;
-        WORK.execute(() -> {
+        work().execute(() -> {
             try {
                 boolean shouldEnd = wasRunning || activityActive;
                 resetPushedState();
@@ -1321,7 +1498,7 @@ final class Bridge {
     }
 
     private static void publish() {
-        WORK.execute(Bridge::publishNow);
+        work().execute(Bridge::publishNow);
     }
 
     private static boolean isUiSubscribed() {
@@ -1343,7 +1520,7 @@ final class Bridge {
                 long nowElapsed = SystemClock.elapsedRealtime();
                 i.putExtra("uptime", formatUptime(nowElapsed));
                 i.putExtra("cpu", sampleCpuPercent(nowElapsed));
-                i.putExtra("mem", sampleMemoryText());
+                i.putExtra("mem", sampleMemoryText(nowElapsed));
                 if (lastActionLabel != null && !lastActionLabel.isEmpty()) {
                     i.putExtra("action_label", lastActionLabel);
                 }
@@ -1393,9 +1570,9 @@ final class Bridge {
             boolean centerText = centerCardText;
             int posBp = cardTextPosBp;
 
-            String[] speed = splitSpeed(text);
-            String upRaw = speed[0].isEmpty() ? "0B" : speed[0];
-            String downRaw = speed[1].isEmpty() ? "0B" : speed[1];
+            splitSpeedInto(text, WORK_SPEED_BUF);
+            String upRaw = WORK_SPEED_BUF[0].isEmpty() ? "0B" : WORK_SPEED_BUF[0];
+            String downRaw = WORK_SPEED_BUF[1].isEmpty() ? "0B" : WORK_SPEED_BUF[1];
             int satStep = satRing ? computeSatelliteStep(mode, upRaw, downRaw) : 0;
 
             String rawUptime = "";
@@ -1410,7 +1587,7 @@ final class Bridge {
                     downTileVal = mirrorScoreRate(downRaw);
                     if (!"both".equals(dMetrics)) {
                         cpuTileVal = sampleCpuPercent(now);
-                        memTileVal = sampleMemoryText();
+                        memTileVal = sampleMemoryText(now);
                     }
                 } else if ("both".equals(dMetrics)) {
                     upTileVal = wideTileRate(upRaw);
@@ -1419,23 +1596,32 @@ final class Bridge {
                     upTileVal = compactTileRate(upRaw);
                     downTileVal = compactTileRate(downRaw);
                     cpuTileVal = sampleCpuPercent(now);
-                    memTileVal = sampleMemoryText();
+                    memTileVal = sampleMemoryText(now);
                 }
             }
 
             String notifTag = lastNotificationTag;
             long metricsStamp = computeMetricsStamp(appCtx);
-            String sig = mode + '|' + cAlign + '|' + cStyle + '|' + dMetrics + '|' + dIcon + '|'
-                    + accent + '|' + satRing + '|' + satStep + '|' + centerText + '|' + posBp + '|'
-                    + metricsStamp + '|' + title + '|' + (notifTag == null ? "" : notifTag) + '|'
-                    + (actionLabel == null ? "" : actionLabel) + '|'
-                    + ((isDashboard || isMirror)
-                    ? (rawUptime + '|' + upTileVal + '|' + downTileVal + '|' + cpuTileVal + '|' + memTileVal)
-                    : (upRaw + '|' + downRaw));
-            if (activityActive && !sleepHold && sig.equals(pushedSignature)
+            StringBuilder sb = SIG_SB;
+            sb.setLength(0);
+            sb.append(mode).append('|').append(cAlign).append('|').append(cStyle).append('|')
+                    .append(dMetrics).append('|').append(dIcon).append('|').append(accent).append('|')
+                    .append(satRing).append('|').append(satStep).append('|').append(centerText).append('|')
+                    .append(posBp).append('|').append(metricsStamp).append('|').append(title).append('|')
+                    .append(notifTag == null ? "" : notifTag).append('|')
+                    .append(actionLabel == null ? "" : actionLabel).append('|');
+            if (isDashboard || isMirror) {
+                sb.append(rawUptime).append('|').append(upTileVal).append('|').append(downTileVal)
+                        .append('|').append(cpuTileVal).append('|').append(memTileVal);
+            } else {
+                sb.append(upRaw).append('|').append(downRaw);
+            }
+            String prevSig = pushedSignature;
+            if (activityActive && !sleepHold && prevSig != null && prevSig.contentEquals(sb)
                     && (now - lastPushElapsed) < IDLE_HEARTBEAT_MS) {
                 return;
             }
+            String sig = (prevSig != null && prevSig.contentEquals(sb)) ? prevSig : sb.toString();
 
             String upText = "↑" + upRaw;
             String downText = "↓" + downRaw;
@@ -1609,7 +1795,7 @@ final class Bridge {
     }
 
     private static void sendStopAction() {
-        WORK.execute(() -> {
+        work().execute(() -> {
             long now = SystemClock.elapsedRealtime();
             if (now - lastStopClickElapsed < 600L) {
                 return;
@@ -1621,7 +1807,7 @@ final class Bridge {
                     sendFallbackPendingIntent();
                     return;
                 }
-                WORK.schedule(() -> {
+                work().schedule(() -> {
                     if (proxyRunning) {
                         sendFallbackPendingIntent();
                     }
@@ -1669,6 +1855,12 @@ final class Bridge {
     }
 
     static String[] splitSpeed(String text) {
+        String[] out = new String[2];
+        splitSpeedInto(text, out);
+        return out;
+    }
+
+    private static void splitSpeedInto(String text, String[] out) {
         String up = "";
         String down = "";
         if (text != null) {
@@ -1690,7 +1882,8 @@ final class Bridge {
                 up = text;
             }
         }
-        return new String[]{normalizeRate(up), normalizeRate(down)};
+        out[0] = normalizeRate(up);
+        out[1] = normalizeRate(down);
     }
 
     private static String normalizeRate(String raw) {
@@ -1727,7 +1920,7 @@ final class Bridge {
         @Override
         public void onStateChanged(final IslandClient.State state) {
             log("state -> " + state);
-            WORK.execute(() -> {
+            work().execute(() -> {
                 reportStatus(state == null ? null : state.name(), proxyRunning ? lastText : "", proxyRunning, false);
                 if (state == IslandClient.State.READY) {
                     suppressed = false;
@@ -1754,7 +1947,7 @@ final class Bridge {
         public void onDismissed(final String activityId) {
             log("onDismissed " + activityId);
             if (CARD_ID.equals(activityId)) {
-                WORK.execute(Bridge::resetPushedState);
+                work().execute(Bridge::resetPushedState);
             }
         }
 
@@ -1762,7 +1955,7 @@ final class Bridge {
         public void onEnded(final String activityId, final EndReason reason) {
             log("onEnded " + activityId + " " + reason);
             if (CARD_ID.equals(activityId)) {
-                WORK.execute(Bridge::resetPushedState);
+                work().execute(Bridge::resetPushedState);
             }
         }
     }

@@ -33,6 +33,73 @@ final class Icons {
 
     private Icons() {}
 
+    /** 页面全部退至后台或收到系统内存收缩通知时清空静态位图引用，交由 GC 回收。 */
+    static void clearCache() {
+        BADGE_CACHE.clear();
+    }
+
+    /** 按设置页转盘实际显示像素加载缩略徽章，减少多图同屏时的峰值位图内存。 */
+    static Bitmap dashboardBadgeThumb(Context ctx, String iconStyle, String accentKey, int maxPx) {
+        int target = Math.max(96, Math.min(224, maxPx));
+        if (isClassicBadgeKey(iconStyle)) {
+            if (target >= 160) {
+                return dashboardBadge(ctx, null, iconStyle, accentKey);
+            }
+            String cleanAcc = normalizeAccentKey(accentKey);
+            String cacheKey = "thumb:" + iconStyle + "|" + cleanAcc + "|" + target;
+            Bitmap cached = BADGE_CACHE.get(cacheKey);
+            if (cached != null && !cached.isRecycled()) {
+                return cached;
+            }
+            Bitmap full = renderClassicVectorBadge(iconStyle, cleanAcc);
+            Bitmap scaled = scaleBitmapDown(full, target, true);
+            if (scaled != null) {
+                BADGE_CACHE.put(cacheKey, scaled);
+                return scaled;
+            }
+            return buildFallbackGoldStar();
+        }
+        String cleanKey = normalizeEnamelKey(iconStyle);
+        if (target >= 224) {
+            return dashboardBadge(ctx, null, cleanKey, accentKey);
+        }
+        String cacheKey = "thumb:" + cleanKey + "|" + target;
+        Bitmap cached = BADGE_CACHE.get(cacheKey);
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
+        Bitmap raw = BADGE_CACHE.get(cleanKey);
+        boolean recycleRaw = false;
+        if (raw == null || raw.isRecycled()) {
+            raw = decodeEnamelAsset(ctx, null, cleanKey);
+            recycleRaw = true;
+        }
+        Bitmap scaled = scaleBitmapDown(raw, target, recycleRaw);
+        if (scaled != null) {
+            BADGE_CACHE.put(cacheKey, scaled);
+            return scaled;
+        }
+        return buildFallbackGoldStar();
+    }
+
+    private static Bitmap scaleBitmapDown(Bitmap src, int target, boolean recycleSrc) {
+        if (src == null || src.isRecycled()) return src;
+        if (src.getWidth() <= target && src.getHeight() <= target) {
+            return src;
+        }
+        try {
+            Bitmap scaled = Bitmap.createScaledBitmap(src, target, target, true);
+            if (scaled != null && scaled != src) {
+                if (recycleSrc) {
+                    src.recycle();
+                }
+                return scaled;
+            }
+        } catch (Throwable ignored) {
+        }
+        return src;
+    }
+
     /** 返回与当前主题色匹配的星河岛卡片强调色。 */
     static int dashboardAccentColor(String accentKey) {
         if ("violet".equals(accentKey)) return 0xFFA78BFA;

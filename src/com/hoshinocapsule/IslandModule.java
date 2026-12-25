@@ -18,10 +18,12 @@ public class IslandModule extends XposedModule {
     public static final String ACTION_CONFIG = "com.hoshinocapsule.CONFIG";
     public static final String ACTION_SYNC_REQ = "com.hoshinocapsule.SYNC_REQ";
     public static final String ACTION_RELAY_STOP = "com.hoshinocapsule.RELAY_STOP";
+    public static final String KEY_HOST_PROTO = "host_proto";
+    public static final String META_HOST_PROTOCOL = "com.astraisland.HOST_PROTOCOL";
 
-    /** 模块统一版本号（清单、云更新与界面共用）。 */
-    public static final int VERSION_CODE = 54;
-    public static final String VERSION_NAME = "54";
+    /** 模块统一版本号（清单与界面共用）。 */
+    public static final int VERSION_CODE = 55;
+    public static final String VERSION_NAME = "55";
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {

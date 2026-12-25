@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -451,7 +452,11 @@ final class Ui {
         if (activeUiSubscribers > 0) {
             activeUiSubscribers--;
         }
-        return activeUiSubscribers == 0;
+        boolean noneActive = (activeUiSubscribers == 0);
+        if (noneActive) {
+            Icons.clearCache();
+        }
+        return noneActive;
     }
 
     static int clampCardTextPosBp(int bp) {
@@ -492,10 +497,36 @@ final class Ui {
         return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getLong("config_ts", 0L);
     }
 
+    private static volatile int cachedLocalHostProto = -1;
+    private static volatile long lastLocalHostProtoElapsed = 0L;
+
+    /** 利用模块自身清单 <queries> 声明读取本机星流宿主协议号（带 10 秒缓存减少跨进程查询）。 */
+    static int resolveLocalHostProto(Context c) {
+        if (c == null) return 0;
+        long now = SystemClock.elapsedRealtime();
+        int cached = cachedLocalHostProto;
+        if (cached >= 0 && (now - lastLocalHostProtoElapsed) < 10000L) {
+            return cached;
+        }
+        int resolved = 0;
+        try {
+            PackageInfo pi = c.getPackageManager().getPackageInfo(
+                    IslandModule.ASTRAFLOW, PackageManager.GET_META_DATA);
+            if (pi != null && pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
+                resolved = Math.max(0, pi.applicationInfo.metaData.getInt(IslandModule.META_HOST_PROTOCOL, 0));
+            }
+        } catch (Throwable ignored) {
+        }
+        cachedLocalHostProto = resolved;
+        lastLocalHostProtoElapsed = now;
+        return resolved;
+    }
+
     static void attachIslandConfigExtras(Context c, Intent i, long ts) {
         if (ts > 0L) {
             i.putExtra("config_ts", ts);
         }
+        i.putExtra(IslandModule.KEY_HOST_PROTO, resolveLocalHostProto(c));
         i.putExtra("capsule_mode", getCapsuleMode(c));
         i.putExtra("capsule_align", getCapsuleAlign(c));
         i.putExtra("card_style", getCardStyle(c));

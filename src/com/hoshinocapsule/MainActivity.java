@@ -236,6 +236,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            Icons.clearCache();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         dismissActiveDialog();
         super.onDestroy();
@@ -416,7 +424,9 @@ public class MainActivity extends Activity {
             } else if ("WAITING".equals(lastIslandState)) {
                 setMatrixState(islandStatus, "等待宿主", STATE_WARN);
             } else if ("NOT_INSTALLED".equals(lastIslandState)) {
-                setMatrixState(islandStatus, "未装星流", STATE_ERR);
+                boolean localHost = Ui.versionOf(this, IslandModule.ASTRAFLOW) != null;
+                setMatrixState(islandStatus, localHost ? "同步宿主中" : "未装星流",
+                        localHost ? STATE_WARN : STATE_ERR);
             } else if ("REJECTED".equals(lastIslandState)) {
                 setMatrixState(islandStatus, "权限被拒", STATE_ERR);
             } else {
@@ -433,8 +443,14 @@ public class MainActivity extends Activity {
 
         if (gotFlClash) {
             if ("NOT_INSTALLED".equals(lastIslandState)) {
-                setHeroLiveBadge("未安装星流宿主", STATE_ERR);
-                showDiagnosticHint("未检测到星流宿主（com.astraflow.tool），安装星流后即可投送星河岛胶囊。");
+                boolean localHost = Ui.versionOf(this, IslandModule.ASTRAFLOW) != null;
+                if (localHost) {
+                    setHeroLiveBadge("正在同步星流宿主…", STATE_WARN);
+                    showDiagnosticHint("本机已安装星流，正在为受限的 FlClash 同步星河岛协议；若未自动恢复请点下方「快捷重启」。");
+                } else {
+                    setHeroLiveBadge("未安装星流宿主", STATE_ERR);
+                    showDiagnosticHint("未检测到星流宿主（com.astraflow.tool），安装星流后即可投送星河岛胶囊。");
+                }
             } else if ("REJECTED".equals(lastIslandState)) {
                 setHeroLiveBadge("投送权限被拒", STATE_ERR);
                 showDiagnosticHint("星河岛投送权限被拒绝，请确认系统界面作用域已勾选并点「快捷重启」。");

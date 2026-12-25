@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.SystemClock;
 import io.github.libxposed.api.XposedInterface;
@@ -220,24 +222,54 @@ final class SysUiHook {
         }
     }
 
+    private static volatile int cachedHostProto = -1;
+    private static volatile long lastHostProtoElapsed = 0L;
+
+    /** 由具备系统包可见性的 SystemUI 核验本机星流宿主的 HOST_PROTOCOL 协议号（带 10 秒缓存）。 */
+    private static int resolveRealHostProto(Context ctx) {
+        if (ctx == null) return 0;
+        long now = SystemClock.elapsedRealtime();
+        int cached = cachedHostProto;
+        if (cached >= 0 && (now - lastHostProtoElapsed) < 10000L) {
+            return cached;
+        }
+        int resolved = 0;
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(
+                    IslandModule.ASTRAFLOW, PackageManager.GET_META_DATA);
+            if (pi != null && pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
+                resolved = Math.max(0, pi.applicationInfo.metaData.getInt(IslandModule.META_HOST_PROTOCOL, 0));
+            }
+        } catch (Throwable ignored) {
+        }
+        cachedHostProto = resolved;
+        lastHostProtoElapsed = now;
+        return resolved;
+    }
+
     private static void pushCachedConfigToFlClash(Context ctx, XposedModule module) {
-        if (!hasCachedConfig) return;
+        int hostProto = resolveRealHostProto(ctx);
+        if (!hasCachedConfig && hostProto <= 0) return;
         try {
             Intent cfg = new Intent(IslandModule.ACTION_CONFIG);
             cfg.setPackage(IslandModule.FLCLASH);
-            cfg.putExtra(KEY_CONFIG_TS, cachedConfigTs);
-            cfg.putExtra(KEY_CAPSULE_MODE, cachedCapsuleMode);
-            cfg.putExtra(KEY_CAPSULE_ALIGN, cachedCapsuleAlign);
-            cfg.putExtra(KEY_CARD_STYLE, cachedCardStyle);
-            cfg.putExtra(KEY_DASHBOARD_METRICS, cachedDashMetrics);
-            cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
-            cfg.putExtra(KEY_ACCENT, cachedAccent);
-            cfg.putExtra(KEY_SATELLITE_RING, cachedSatelliteRing);
-            cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
-            cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
+            cfg.putExtra(IslandModule.KEY_HOST_PROTO, hostProto);
+            if (hasCachedConfig) {
+                cfg.putExtra(KEY_CONFIG_TS, cachedConfigTs);
+                cfg.putExtra(KEY_CAPSULE_MODE, cachedCapsuleMode);
+                cfg.putExtra(KEY_CAPSULE_ALIGN, cachedCapsuleAlign);
+                cfg.putExtra(KEY_CARD_STYLE, cachedCardStyle);
+                cfg.putExtra(KEY_DASHBOARD_METRICS, cachedDashMetrics);
+                cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
+                cfg.putExtra(KEY_ACCENT, cachedAccent);
+                cfg.putExtra(KEY_SATELLITE_RING, cachedSatelliteRing);
+                cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
+                cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
+            }
             IpcAuth.attachCallerToken(ctx, cfg);
             ctx.sendBroadcast(cfg);
-            module.log(4, IslandModule.TAG, "sysui relayed cached config to FlClash ts=" + cachedConfigTs);
+            module.log(4, IslandModule.TAG,
+                    "sysui relayed config/hostProto=" + hostProto + " to FlClash ts=" + cachedConfigTs);
         } catch (Throwable t) {
             module.log(5, IslandModule.TAG, "sysui pushCachedConfig err: " + t);
         }
