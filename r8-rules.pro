@@ -6,6 +6,7 @@
 -keep public class com.hoshinocapsule.MainActivity { *; }
 -keep public class com.hoshinocapsule.SettingsActivity { *; }
 -keep class com.astraisland.protocol.** { *; }
+-keep class com.astraisland.sdk.IslandClient { *; }
 
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.annotations.**

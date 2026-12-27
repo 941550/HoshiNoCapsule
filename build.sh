@@ -21,7 +21,7 @@ python3 make_res.py
 
 echo "[2/4] 编译 Java 源码 (v${VER})"
 "${JAVAC_CMD[@]}" -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
-  -cp "$T/android.jar:$T/libxposed-api-102-classes.jar:$T/astraisland-sdk-0.1.3-classes.jar:$T/kotlin-stdlib-2.1.20.jar:$T/annotations-13.0.jar" \
+  -cp "$T/android.jar:$T/libxposed-api-102-classes.jar:$T/astraisland-sdk-0.2.0-classes.jar:$T/kotlin-stdlib-2.1.20.jar:$T/annotations-13.0.jar" \
   -d build/classes $(find src -name '*.java' | sort)
 
 echo "[3/4] R8 裁剪冗余标准库并生成 classes.dex"
@@ -31,7 +31,7 @@ java -cp "$T/r8.jar" com.android.tools.r8.R8 --release --min-api 26 \
   --pg-conf r8-rules.pro \
   --output build/dex \
   $(find build/classes -name '*.class' | sort) \
-  "$T/astraisland-sdk-0.1.3-classes.jar" \
+  "$T/astraisland-sdk-0.2.0-classes.jar" \
   "$T/kotlin-stdlib-2.1.20.jar"
 
 echo "[4/4] 打包 AXML 并执行 v2/v3 签名"

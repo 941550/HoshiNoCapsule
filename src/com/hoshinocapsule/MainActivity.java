@@ -29,16 +29,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.astraisland.sdk.IslandClient;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/**
- * 模块桌面首页（v44 全新 Bento 极光棱镜液态玻璃旗舰架构）：
- * - 紧凑品牌顶栏 + 统一主视觉实时双速率舱（高速 ≥ 1.0 MB/s 自动点亮主题色）与 2x2 核心健康胶囊矩阵
- * - 抬手即达 Bento 液态玻璃快捷操作磁贴（打开 FlClash / 打开星流 / 快捷重启）
- * - 底部清爽可折叠磨砂胶囊抽屉（本机环境 2x2 磨砂标签 + 快速上手指南），从设置页改完外观返回时原地无缝换肤不回顶
- */
+/** 模块首页：显示实时上下行速率、进程连接状态、快捷操作与设备信息。 */
 public class MainActivity extends Activity {
     public static final String PACKAGE = IslandModule.PACKAGE;
     public static final String ACTION_STATUS = IslandModule.ACTION_STATUS;
@@ -80,6 +76,7 @@ public class MainActivity extends Activity {
     private boolean freshSysUiReply;
     private boolean proxyActiveNow;
     private String lastIslandState;
+    private String lastPushResult = "";
     private boolean receiverRegistered = false;
     private boolean holdingLiveSub = false;
 
@@ -111,12 +108,17 @@ public class MainActivity extends Activity {
                 freshFlClashReply = true;
             }
             Ui.LiveSnapshot.updateFromStatusIntent(intent);
+            if (sys == 1) {
+                refreshStreamVersion();
+            }
             applyState(
                     intent.getStringExtra("state"),
                     sys,
                     intent.getStringExtra("text"),
                     intent.getStringExtra("title"),
-                    intent.hasExtra("running") ? Boolean.valueOf(intent.getBooleanExtra("running", false)) : null);
+                    intent.hasExtra("running") ? Boolean.valueOf(intent.getBooleanExtra("running", false)) : null,
+                    intent.hasExtra(IslandModule.KEY_LAST_RESULT)
+                            ? intent.getStringExtra(IslandModule.KEY_LAST_RESULT) : null);
         }
     };
 
@@ -279,6 +281,7 @@ public class MainActivity extends Activity {
             gotSysUi = false;
             proxyActiveNow = false;
             lastIslandState = null;
+            lastPushResult = "";
             resetStatus();
         } else {
             applySnapshotToViews();
@@ -297,9 +300,10 @@ public class MainActivity extends Activity {
                     snapSys,
                     Ui.LiveSnapshot.text,
                     Ui.LiveSnapshot.title,
-                    Boolean.valueOf(Ui.LiveSnapshot.running));
+                    Boolean.valueOf(Ui.LiveSnapshot.running),
+                    Ui.LiveSnapshot.lastResult);
         } else if (snapSys != -1) {
-            applyState(null, snapSys, null, null, null);
+            applyState(null, snapSys, null, null, null, null);
         }
     }
 
@@ -362,12 +366,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isHostPresentLocally() {
+        return Ui.versionOf(this, IslandModule.ASTRAFLOW) != null
+                || Ui.LiveSnapshot.sysuiHostVer != null
+                || Ui.LiveSnapshot.sysuiHostProto > 0;
+    }
+
     private void refreshStreamVersion() {
         String streamVersion = Ui.versionOf(this, IslandModule.ASTRAFLOW);
         if (streamVersion == null) {
-            setMatrixState(streamStatus, "未安装", STATE_ERR);
+            streamVersion = Ui.LiveSnapshot.sysuiHostVer;
+        }
+        String cleanBadge = Ui.formatHostVersionBadge(streamVersion);
+        if (cleanBadge == null) {
+            if (Ui.LiveSnapshot.sysuiHostProto > 0) {
+                setMatrixState(streamStatus, "协议 v" + Ui.LiveSnapshot.sysuiHostProto, STATE_OK);
+            } else {
+                setMatrixState(streamStatus, "未安装", STATE_ERR);
+            }
         } else {
-            setMatrixState(streamStatus, "v" + streamVersion, STATE_OK);
+            setMatrixState(streamStatus, cleanBadge, STATE_OK);
         }
     }
 
@@ -383,6 +401,7 @@ public class MainActivity extends Activity {
             gotFlClash = false;
             proxyActiveNow = false;
             lastIslandState = null;
+            lastPushResult = "";
             Ui.LiveSnapshot.clearFlClash();
             boolean installed = Ui.versionOf(this, IslandModule.FLCLASH) != null;
             setMatrixState(flClashStatus, installed ? "未运行" : "未安装", installed ? STATE_WARN : STATE_ERR);
@@ -394,15 +413,16 @@ public class MainActivity extends Activity {
             }
             updateTwinSpeedPods(null, false);
             showDiagnosticHint(installed
-                    ? "未收到 FlClash 响应：请打开 FlClash，或在 LSPosed 勾选「系统界面」与「FlClash」后点下方「快捷重启」。"
-                    : "当前设备尚未安装 FlClash（com.follow.clash）。");
+                    ? "未收到 FlClash 响应：请先打开 FlClash，或在 LSPosed 勾选「系统界面」与「FlClash」后点下方「快捷重启」。"
+                    : "未安装 FlClash（com.follow.clash）。");
         } else if (!gotSysUi) {
-            setHeroLiveBadge("系统界面未放行", STATE_WARN);
-            showDiagnosticHint("FlClash 已连接，但系统界面 Hook 未响应；请点下方「快捷重启」重载系统界面。");
+            setHeroLiveBadge("系统界面未生效", STATE_WARN);
+            showDiagnosticHint("FlClash 已连接，但系统界面未响应，请点下方「快捷重启」。");
         }
     }
 
-    private void applyState(String state, int sysui, String text, String title, Boolean running) {
+    private void applyState(String state, int sysui, String text, String title, Boolean running,
+                            String pushResult) {
         if (sysui == 1) {
             gotSysUi = true;
             setMatrixState(sysuiStatus, "已就绪", STATE_OK);
@@ -411,22 +431,47 @@ public class MainActivity extends Activity {
             setMatrixState(sysuiStatus, "未生效", STATE_ERR);
         }
 
-        if (state != null || text != null || running != null) {
+        if (pushResult != null) {
+            lastPushResult = pushResult.trim();
+        }
+
+        if (state != null || text != null || running != null || pushResult != null) {
             gotFlClash = true;
             if (state != null) {
                 lastIslandState = state;
             }
             proxyActiveNow = running != null ? running : (text != null && !text.trim().isEmpty());
+            if (!proxyActiveNow) {
+                lastPushResult = "";
+            }
             setMatrixState(flClashStatus, proxyActiveNow ? "运行中" : "已就绪", STATE_OK);
 
             if ("READY".equals(lastIslandState)) {
-                setMatrixState(islandStatus, "已连接", STATE_OK);
+                if ("SOURCE_DISABLED".equals(lastPushResult)) {
+                    setMatrixState(islandStatus, "宿主已关", STATE_WARN);
+                } else if ("NO_PERMISSION".equals(lastPushResult)) {
+                    setMatrixState(islandStatus, "权限未放行", STATE_ERR);
+                } else if ("QUOTA_EXCEEDED".equals(lastPushResult)) {
+                    setMatrixState(islandStatus, "名额已满", STATE_WARN);
+                } else if ("INVALID".equals(lastPushResult)) {
+                    setMatrixState(islandStatus, "参数受拒", STATE_ERR);
+                } else {
+                    setMatrixState(islandStatus, "已连接", STATE_OK);
+                }
             } else if ("WAITING".equals(lastIslandState)) {
                 setMatrixState(islandStatus, "等待宿主", STATE_WARN);
             } else if ("NOT_INSTALLED".equals(lastIslandState)) {
-                boolean localHost = Ui.versionOf(this, IslandModule.ASTRAFLOW) != null;
-                setMatrixState(islandStatus, localHost ? "同步宿主中" : "未装星流",
-                        localHost ? STATE_WARN : STATE_ERR);
+                boolean localHost = isHostPresentLocally();
+                int hostProto = Ui.resolveLocalHostProto(this);
+                int bVer = Ui.LiveSnapshot.bridgeVer;
+                if (hostProto > 0 && hostProto != IslandClient.PROTOCOL_VERSION) {
+                    setMatrixState(islandStatus, "协议 v" + hostProto + " 待适配", STATE_ERR);
+                } else if (localHost && gotFlClash && bVer < IslandModule.VERSION_CODE) {
+                    setMatrixState(islandStatus, "需快捷重启", STATE_WARN);
+                } else {
+                    setMatrixState(islandStatus, localHost ? "同步宿主中" : "未装星流",
+                            localHost ? STATE_WARN : STATE_ERR);
+                }
             } else if ("REJECTED".equals(lastIslandState)) {
                 setMatrixState(islandStatus, "权限被拒", STATE_ERR);
             } else {
@@ -443,25 +488,47 @@ public class MainActivity extends Activity {
 
         if (gotFlClash) {
             if ("NOT_INSTALLED".equals(lastIslandState)) {
-                boolean localHost = Ui.versionOf(this, IslandModule.ASTRAFLOW) != null;
-                if (localHost) {
-                    setHeroLiveBadge("正在同步星流宿主…", STATE_WARN);
-                    showDiagnosticHint("本机已安装星流，正在为受限的 FlClash 同步星河岛协议；若未自动恢复请点下方「快捷重启」。");
+                boolean localHost = isHostPresentLocally();
+                int hostProto = Ui.resolveLocalHostProto(this);
+                int bVer = Ui.LiveSnapshot.bridgeVer;
+                if (hostProto > 0 && hostProto != IslandClient.PROTOCOL_VERSION) {
+                    setHeroLiveBadge("协议版本不兼容", STATE_ERR);
+                    showDiagnosticHint("当前星流通信协议为 v" + hostProto
+                            + "，模块 SDK 为 v" + IslandClient.PROTOCOL_VERSION
+                            + (hostProto < IslandClient.PROTOCOL_VERSION ? "，请更新星流。" : "，请更新本模块。"));
+                } else if (localHost && bVer < IslandModule.VERSION_CODE) {
+                    setHeroLiveBadge("需快捷重启", STATE_WARN);
+                    showDiagnosticHint("FlClash 仍运行旧版模块代码，请点下方「快捷重启」。");
+                } else if (localHost) {
+                    setHeroLiveBadge("正在同步星流…", STATE_WARN);
+                    showDiagnosticHint("正在同步星流协议信息；若未自动恢复，请点下方「快捷重启」。");
                 } else {
-                    setHeroLiveBadge("未安装星流宿主", STATE_ERR);
-                    showDiagnosticHint("未检测到星流宿主（com.astraflow.tool），安装星流后即可投送星河岛胶囊。");
+                    setHeroLiveBadge("未安装星流", STATE_ERR);
+                    showDiagnosticHint("未检测到星流（com.astraflow.tool），安装并开启星河岛后即可使用。");
                 }
             } else if ("REJECTED".equals(lastIslandState)) {
-                setHeroLiveBadge("投送权限被拒", STATE_ERR);
-                showDiagnosticHint("星河岛投送权限被拒绝，请确认系统界面作用域已勾选并点「快捷重启」。");
+                setHeroLiveBadge("连接被拒绝", STATE_ERR);
+                showDiagnosticHint("星河岛拒绝了连接，请确认系统界面作用域已勾选并点「快捷重启」。");
+            } else if ("READY".equals(lastIslandState) && "SOURCE_DISABLED".equals(lastPushResult)) {
+                setHeroLiveBadge("星流中已关闭显示", STATE_WARN);
+                showDiagnosticHint("星流「外部应用接入」中已关闭 FlClash，开启后即可上岛。");
+            } else if ("READY".equals(lastIslandState) && "NO_PERMISSION".equals(lastPushResult)) {
+                setHeroLiveBadge("权限未放行", STATE_ERR);
+                showDiagnosticHint("FlClash 缺少投送权限，请确认系统界面作用域已勾选并点「快捷重启」。");
+            } else if ("READY".equals(lastIslandState) && "QUOTA_EXCEEDED".equals(lastPushResult)) {
+                setHeroLiveBadge("在岛数量已满", STATE_WARN);
+                showDiagnosticHint("FlClash 当前在星河岛的内容已达 3 条上限，请点「快捷重启」清理旧会话。");
+            } else if (proxyActiveNow && "WAITING".equals(lastIslandState)) {
+                setHeroLiveBadge("等待星河岛响应…", STATE_WARN);
+                showDiagnosticHint("正在等待星河岛响应，请确认星流已启用星河岛且系统界面作用域已生效。");
             } else if (proxyActiveNow && "READY".equals(lastIslandState)) {
-                setHeroLiveBadge("星河岛实时投送中", STATE_OK);
+                setHeroLiveBadge("正在显示网速", STATE_OK);
                 hideDiagnosticHint();
             } else if (proxyActiveNow) {
                 setHeroLiveBadge("代理运行中", STATE_OK);
                 hideDiagnosticHint();
             } else {
-                setHeroLiveBadge("双进程已就绪", STATE_OK);
+                setHeroLiveBadge("已就绪", STATE_OK);
                 hideDiagnosticHint();
             }
         } else if (gotSysUi) {
@@ -593,7 +660,7 @@ public class MainActivity extends Activity {
         brandSubRow.setGravity(Gravity.CENTER_VERTICAL);
         brandSubRow.setPadding(0, dp(3), 0, 0);
 
-        TextView verChip = ui.text(this, verStr + " · Liquid Glass", 10.8f, ui.accent, true);
+        TextView verChip = ui.text(this, verStr, 10.8f, ui.accent, true);
         verChip.setPadding(dp(7.5f), dp(1.5f), dp(7.5f), dp(1.5f));
         verChip.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
         brandSubRow.addView(verChip);
@@ -705,7 +772,7 @@ public class MainActivity extends Activity {
         matrixWrap.setOnClickListener(v -> {
             Ui.performTickHaptic(v);
             refreshStatusNow();
-            Toast.makeText(this, "已刷新双进程与星河岛状态", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "状态已刷新", Toast.LENGTH_SHORT).show();
         });
         heroCard.addView(matrixWrap);
 
@@ -745,15 +812,15 @@ public class MainActivity extends Activity {
         View restartTile = buildBentoActionTile(
                 Icons.restart(this, ui.accent, dp(19)),
                 "快捷重启",
-                "一键重载系统界面与 FlClash 双进程作用域",
+                "重启系统界面与 FlClash",
                 null,
                 v -> showRestartDialog());
         root.addView(restartTile, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // 3. 环境与指南：清爽可折叠磨砂胶囊抽屉（主页仅保留本机环境与快速上手指南）
-        root.addView(ui.sectionTitle(this, "环境与指南"));
+        // 3. 设备信息与使用说明
+        root.addView(ui.sectionTitle(this, "设备与说明"));
         LinearLayout envGuideCard = ui.groupCard(this);
 
         String shortEnvSummary = Build.MODEL + " · Android " + Build.VERSION.RELEASE;
@@ -783,14 +850,15 @@ public class MainActivity extends Activity {
         guideBody.setOrientation(LinearLayout.VERTICAL);
         guideBody.setPadding(dp(2), dp(2), dp(2), dp(13));
         TextView guideTv = ui.text(this,
-                "1. 在 LSPosed 启用本模块，勾选「系统界面」与「FlClash」作用域。\n"
-                        + "2. 首次激活或更新后，点上方「快捷重启」一键重载双进程。\n"
-                        + "3. 点右上角齿轮进入设置，即可实时切换图标、卡片排版与极光棱镜主题。",
+                "1. 在 LSPosed 启用模块，勾选「系统界面」与「FlClash」。\n"
+                        + "2. 首次启用或更新模块后，点上方「快捷重启」重启两个进程。\n"
+                        + "3. 若显示已连接仍不上岛，请检查星流「外部应用接入」是否已开启 FlClash（星流默认在前台打开 FlClash 时自动隐藏胶囊，退回桌面即恢复）。\n"
+                        + "4. 点右上角齿轮进入设置，可修改图标、卡片样式与界面配色。",
                 12.6f, ui.sub, false);
         guideTv.setLineSpacing(0, 1.38f);
         guideBody.addView(guideTv);
 
-        addCollapsibleDrawer(envGuideCard, "快速上手指南", "点击展开", guideBody, true, guideDrawerOpen,
+        addCollapsibleDrawer(envGuideCard, "使用说明", "点击展开", guideBody, true, guideDrawerOpen,
                 open -> guideDrawerOpen = open);
         root.addView(envGuideCard);
 
@@ -1052,19 +1120,19 @@ public class MainActivity extends Activity {
         if (!isAlive()) return;
         dismissActiveDialog();
         final String[] titles = {
-                "同时重启系统界面与 FlClash",
+                "重启系统界面与 FlClash",
                 "仅重启系统界面",
                 "仅重启 FlClash"
         };
         final String[] descs = {
-                "更新模块或首次激活作用域后一键生效",
-                "重新加载 SystemUI 权限放行与暂停动作转发",
-                "重新连接星河岛实时网速投送服务"
+                "首次启用或更新模块后使用",
+                "重载权限放行与停止代理转发",
+                "重新连接星河岛"
         };
         activeDialog = ui.showOptionsDialog(
                 this,
                 "快捷重启",
-                "需要 Root 权限以重新加载模块作用域",
+                "需要 Root 权限",
                 titles,
                 descs,
                 0,

@@ -159,7 +159,7 @@ def build_manifest_tree(ver_code, ver_name):
         ]),
         Node("meta-data", [
             str_attr("name", "xposeddescription"),
-            str_attr("value", "把 FlClash 的实时网速送上星河岛胶囊与卡片"),
+            str_attr("value", "将 FlClash 实时网速显示到星河岛胶囊与展开卡片"),
         ]),
         Node("meta-data", [
             str_attr("name", "xposedminversion"),
@@ -297,6 +297,10 @@ def main():
                     b"com.android.systemui\ncom.follow.clash\n", True))
     entries.append(("META-INF/xposed/java_init.list",
                     b"com.hoshinocapsule.IslandModule\n", True))
+    notice_path = os.path.join(ROOT, "NOTICE.md")
+    if os.path.exists(notice_path):
+        with open(notice_path, "rb") as f:
+            entries.append(("META-INF/NOTICE.md", f.read(), True))
     write_zip(out_apk, entries)
     print(f"wrote {out_apk} ({os.path.getsize(out_apk)} bytes, versionCode={ver_code})")
     return 0

@@ -37,20 +37,8 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashSet;
 
-/**
- * 设置页（v47 恒定画幅可互动星河岛弹性预览台 + 真实节点与实时网速联动 + 六合一极光/二次元徽章船坞）：
- * - 置顶可互动「预览台」：支持点胶囊弹簧展开烟熏毛玻璃大卡、点卡片收起回胶囊、点右上角暂停演示原生 Outro 退场动效，
- *   并在 FlClash 运行时实时同步当前真实节点名称、上下行网速、运行时长与 CPU/内存（未运行时自动回退示例预览）
- * - 对称六合一液态玻璃图标船坞（星轨 / 灵猫 / 星漩 / 狐面 / 团子 / 原生）
- * - 胶囊与卡片排版整合卡（无关子项智能收起，内嵌液态开关与 50.00% 中线磁吸微震厚胶囊滑块 + 防误触重置确认弹窗）
- * - 界面与外观切换原地无缝重绘并在首帧前锁定原滚动位置与抽屉展开态，绝不跳回顶部
- */
+/** 设置页：提供星河岛实时预览、图标切换、排版选项、界面配色与更新记录。 */
 public class SettingsActivity extends Activity {
-    private static final int STEP_BP = 5; // 单次微调 0.05%（5 基点）
-    private static final int SNAP_CENTER_RADIUS_BP = 18; // 手指拖动经过 50.00% ± 0.18% 时轻吸归中
-    private static final long DRAG_BROADCAST_INTERVAL_MS = 80L;
-    private static final long AUTO_REPEAT_INITIAL_MS = 320L;
-    private static final long AUTO_REPEAT_INTERVAL_MS = 55L;
     private static final long LIVE_HEARTBEAT_MS = 3000L;
 
     private static final int PHASE_ACTIVE = 0;
@@ -58,60 +46,47 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
-            {"v55", "免应用列表权限上岛 & 后台内存减负",
-                    "修复禁止 FlClash 读取应用列表、开启空白通行证或用 HMA 隐藏星流后误报「未装星流」的问题；减少后台内存采样开销与静止心跳唤醒，退后台自动释放徽章缓存。"},
-            {"v54", "副岛网速进度环 & 安装包瘦身",
-                    "新增退居右侧副岛时的外圈网速进度环及开关（闲置自动隐藏）；FlClash 后台改为单张 128×128 徽章缓存；桌面图标改用 WebP，缩减安装包体积；背景动画静止 15 秒自动休眠。"},
-            {"v53", "跨进程广播校验",
-                    "将亮灭屏等系统广播改为非导出接收器；模块、SystemUI 与 FlClash 之间的广播交互增加发送方包名与 UID 校验。"},
-            {"v52", "改为纯本地离线版",
-                    "移除在线更新相关代码与全部权限声明，不再联网。"},
-            {"v51", "转盘边缘渐隐 & 字号缩放适配",
-                    "修复徽章转盘两侧渐变色差与滑动中切换外观偶发回跳的问题；调整系统字体或显示大小后自动重算胶囊与卡片文字居中位置。"},
-            {"v50", "新增 5 款珐琅徽章 & 滑动转盘",
-                    "徽章选择改为横向滑动转盘，支持长按看大图，新增云鹤、星狐、云龙、灵蝶、金鸾 5 款徽章；修复锁屏偶发掉岛问题，支持星流重启后自动重连。"},
-            {"v49", "修复双栏大字卡网速显示",
-                    "修复双栏大字卡因宿主模板限制不显示实时网速的问题，改为左中右三列显示上传、节点名与下载速率。"},
-            {"v48", "双栏大字卡 & 胶囊贴边对齐",
-                    "新增双栏大字卡展开样式，改善浅色模式下文字偏暗的问题；双速率胶囊新增「紧凑贴边」对齐选项；省电模式下自动暂停背景动画。"},
-            {"v47", "可交互预览台 & 新增两款徽章",
-                    "设置页预览台支持点击展开/收起并接入 FlClash 实时网速；新增花火狐面、幻星团子两款徽章。"},
-            {"v45", "位置重置确认 & 独立微调键",
-                    "水平位置重置增加确认弹窗，并将 ‹ / › 微调键改为右侧独立按钮，减少误触。"},
-            {"v44", "切换外观保留滚动位置",
-                    "修复切换深浅模式、圆角风格与主题色时页面跳回顶部和闪屏的问题。"},
-            {"v43", "界面改版 & 折叠抽屉",
-                    "重做首页与设置页玻璃卡片布局，使用帮助与更新日志改为折叠列表。"},
-            {"v42", "胶囊宽度平衡 & 高速变色",
-                    "优化双速率胶囊左右宽度平衡，网速达 1 MB/s 时高亮主题色；位置滑块增加中线吸附震动与长按步进。"},
-            {"v41", "下拉菜单 & 胶囊滑块",
-                    "设置项改为单行弹出菜单，重做文字位置拖动条样式。"},
-            {"v40", "整卡居中 & 位置百分比微调",
-                    "展开卡片标题改为按整卡宽度居中，支持 0%–100% 水平位置调节。"},
-            {"v39", "新增两款图标 & 设置页预览",
-                    "新增星芒灵猫、跃迁星漩图标，设置页加入实时预览区域。"}
+            {"v60", "精简界面文案与更新日志",
+                    "清理应用内冗余描述与术语，补充星流前台自动隐藏说明及 SDK 版权声明文件。"},
+            {"v59", "调整卡片排版与停止按钮",
+                    "移除展开卡片标题前置空格居中与位置滑块，恢复默认左对齐；简化横屏胶囊文字，统一停止按钮样式与「已停止」收起提示。"},
+            {"v58", "完善 v8 细节与状态提示",
+                    "修复滑隐胶囊后息屏可能提示「信息可能已过时」的问题；补齐重连后的在岛核对与星流「外部应用接入」关闭提示；仪表盘四格网速保留一位小数，同步更新预览台样式。"},
+            {"v57", "适配星河岛 SDK 0.2.0",
+                    "更新官方 0.2.0 接入库，支持通信协议 v8。"},
+            {"v56", "修复新版星流连接与版本显示",
+                    "修复更新星流或限制应用列表读取后一直停在「同步宿主中」的问题；去掉星流版本号重复的 v 前缀，细化协议不兼容提示。"},
+            {"v55", "兼容隐藏应用列表与降低空闲开销",
+                    "解决禁止 FlClash 读取应用列表或用 HMA 隐藏星流后误报未安装的问题；降低空闲时的后台采样频率，退后台自动清理图标缓存。"},
+            {"v54", "副岛网速进度环",
+                    "支持退至右侧副岛时按实时网速显示外圈进度环（可在设置中关闭）；缩减后台图标缓存与安装包体积。"},
+            {"v53", "内部广播身份校验",
+                    "校验模块、SystemUI 与 FlClash 之间广播的发送方包名和 UID。"},
+            {"v52", "移除联网更新",
+                    "删除在线检查更新代码与全部权限声明，改为纯本地运行。"},
+            {"v50", "新增 5 款徽章与横向选择栏",
+                    "新增云鹤、星狐、云龙、灵蝶、金鸾 5 款图标，改为横向滑动切换并支持查看大图；支持星流重启后自动重连。"},
+            {"v48–49", "双栏大字卡与胶囊对齐选项",
+                    "新增双栏大字卡样式与双速率胶囊「紧凑贴边」选项；省电模式下自动停止背景动画。"},
+            {"v47", "设置页实时预览",
+                    "设置页预览区支持点击展开/收起并在 FlClash 运行时显示实时网速；新增狐面、团子两款图标。"},
+            {"v42–45", "界面改版与高速变色",
+                    "重做首页与设置页布局；网速达到 1 MB/s 时高亮主题色。"}
     };
 
     private static final String[][] OLDER_LOGS = {
-            {"v38", "残留胶囊回收 & 暂停退场提示",
-                    "强杀 FlClash 后超时自动清理残留胶囊；关闭代理时显示「已暂停」收起动画；支持 SystemUI 缓存外观配置。"},
-            {"v37", "移除统计代码 & 默认同步配色",
-                    "移除统计相关代码；胶囊与展开卡片默认同步应用主题色。"},
-            {"v36", "息屏暂停更新",
-                    "息屏期间停止跨进程推送与 CPU/内存采样，亮屏后恢复。"},
-            {"v33–35", "重绘矢量徽章",
-                    "重绘矢量徽章并支持胶囊与卡片共用。"},
-            {"v30–32", "详情仪表盘 & 三种速率模式",
-                    "新增详情仪表盘展开卡片，胶囊支持仅下载、双速率、仅上传三种模式。"},
+            {"v36–41", "超时清理与息屏暂停",
+                    "强杀 FlClash 后自动回收残留胶囊；息屏期间暂停推送与采样，亮屏后恢复。"},
+            {"v30–35", "详情仪表盘与多速率模式",
+                    "新增详情仪表盘卡片，胶囊支持下载、双速率、上传三种模式。"},
             {"v13–29", "早期版本",
-                    "确定模块名称，支持后台暂停代理、4 套主题色与 Miux/COUI 两种圆角风格。"}
+                    "支持基础网速上岛、后台停止代理、4 套主题色与两种圆角风格。"}
     };
 
     private Ui ui;
     private String signature;
     private ScrollView mainScroll;
     private Dialog activeDialog;
-    private final Handler repeatHandler = new Handler(Looper.getMainLooper());
     private final Handler liveHandler = new Handler(Looper.getMainLooper());
 
     // 折叠抽屉与互动预览台状态保持（切换外观或系统配置重建时保持展开项不丢失）
@@ -199,11 +174,12 @@ public class SettingsActivity extends Activity {
     private TextView stageCapLeftRate;
     private View stageCapCameraHole;
     private TextView stageCapRightRate;
-    private FrameLayout stageExpTopHeader;
+    private LinearLayout stageExpTopHeader;
     private TextView stageExpTitleView;
     private TextView stageExpSubtitleView;
     private TextView stageExpCompactStopBtn;
     private LinearLayout stageDashTilesBox;
+    private TextView stageDashBottomStopBtn;
     private LinearLayout stageMirrorBox;
     private TextView stageMirrorTitleView;
     private TextView stageMirrorUpScoreView;
@@ -229,13 +205,6 @@ public class SettingsActivity extends Activity {
     private TextView cardStyleValueTv;
     private LinearLayout dashMetricsBlock;
     private TextView dashMetricsValueTv;
-    private LinearLayout centerConfigBlock;
-    private Ui.LiquidSwitchView centerLiquidSwitch;
-    private LinearLayout posSliderSection;
-    private CapsuleSliderView posCapsuleSlider;
-    private TextView posValueTv;
-    private TextView posResetTv;
-    private long lastDragBroadcastElapsed = 0L;
 
     private final Bitmap[] previewIconBitmaps = new Bitmap[Ui.DASH_ICON_KEYS.length];
 
@@ -326,7 +295,6 @@ public class SettingsActivity extends Activity {
         final int savedScrollY = (mainScroll != null) ? mainScroll.getScrollY() : 0;
         final int savedTopPad = (mainScroll != null) ? mainScroll.getPaddingTop() : 0;
         final int savedBotPad = (mainScroll != null) ? mainScroll.getPaddingBottom() : 0;
-        repeatHandler.removeCallbacksAndMessages(null);
         dismissActiveDialog();
 
         ui = new Ui(this);
@@ -394,7 +362,6 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        repeatHandler.removeCallbacksAndMessages(null);
         liveHandler.removeCallbacks(liveHeartbeatTask);
         liveHandler.removeCallbacks(outroFinishTask);
         if (holdingLiveSub) {
@@ -482,7 +449,7 @@ public class SettingsActivity extends Activity {
         bar.addView(ui.topIconButton(this, "返回",
                 Icons.back(this, ui.topIconColor(), dp(20)), v -> finish()));
 
-        TextView title = ui.text(this, "星河岛与外观设置", 17.5f, ui.text, true);
+        TextView title = ui.text(this, "设置", 17.5f, ui.text, true);
         title.setGravity(Gravity.CENTER);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -551,8 +518,8 @@ public class SettingsActivity extends Activity {
         LinearLayout satRingTextCol = new LinearLayout(this);
         satRingTextCol.setOrientation(LinearLayout.VERTICAL);
         satRingTextCol.setPadding(0, 0, dp(10), 0);
-        satRingTextCol.addView(ui.text(this, "副岛网速负载环", 15.2f, ui.text, false));
-        TextView satRingDesc = ui.text(this, "退居右侧小圆球时外圈显示实时网速光环，待机自动隐环", 11.4f, ui.sub, false);
+        satRingTextCol.addView(ui.text(this, "副岛网速进度环", 15.2f, ui.text, false));
+        TextView satRingDesc = ui.text(this, "退至副岛时外圈按网速显示进度，闲置时隐藏", 11.4f, ui.sub, false);
         satRingDesc.setPadding(0, dp(2.5f), 0, 0);
         satRingTextCol.addView(satRingDesc);
         satRingRow.addView(satRingTextCol, new LinearLayout.LayoutParams(
@@ -585,9 +552,6 @@ public class SettingsActivity extends Activity {
                     boolean showMetrics = "dashboard".equals(chosen) || "mirror".equals(chosen);
                     dashMetricsBlock.setVisibility(showMetrics ? View.VISIBLE : View.GONE);
                 }
-                if (centerConfigBlock != null) {
-                    centerConfigBlock.setVisibility("mirror".equals(chosen) ? View.GONE : View.VISIBLE);
-                }
                 ensureStageActiveAndExpanded(true);
             });
         });
@@ -614,38 +578,6 @@ public class SettingsActivity extends Activity {
                 ("dashboard".equals(initCardStyle) || "mirror".equals(initCardStyle))
                         ? View.VISIBLE : View.GONE);
         typoCard.addView(dashMetricsBlock);
-
-        // 双栏大字卡本身为原生左右对称置中排版，仅在紧凑单行与详情仪表盘下显示水平居中微调项
-        centerConfigBlock = new LinearLayout(this);
-        centerConfigBlock.setOrientation(LinearLayout.VERTICAL);
-        centerConfigBlock.addView(ui.dividerView(this));
-
-        boolean centerEnabled = Ui.isCenterCardText(this);
-        LinearLayout centerRow = new LinearLayout(this);
-        centerRow.setOrientation(LinearLayout.HORIZONTAL);
-        centerRow.setGravity(Gravity.CENTER_VERTICAL);
-        centerRow.setPadding(dp(2), dp(13.5f), dp(2), dp(13.5f));
-
-        TextView centerTitle = ui.text(this, "整卡宽度文字居中", 15.2f, ui.text, false);
-        centerRow.addView(centerTitle, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        centerLiquidSwitch = new Ui.LiquidSwitchView(this, ui.dark, ui.dark ? ui.accent : ui.accentFill, centerEnabled);
-        centerLiquidSwitch.setOnChangeListener(checked -> {
-            Ui.performTickHaptic(centerLiquidSwitch);
-            Ui.setCenterCardText(this, checked);
-            if (posSliderSection != null) {
-                posSliderSection.setVisibility(checked ? View.VISIBLE : View.GONE);
-            }
-            ensureStageActiveAndExpanded(true);
-        });
-        centerRow.setOnClickListener(v -> centerLiquidSwitch.toggle());
-        centerRow.addView(centerLiquidSwitch);
-        centerConfigBlock.addView(centerRow);
-
-        centerConfigBlock.addView(buildCardTextPositionSlider(centerEnabled));
-        centerConfigBlock.setVisibility("mirror".equals(initCardStyle) ? View.GONE : View.VISIBLE);
-        typoCard.addView(centerConfigBlock);
         root.addView(typoCard);
 
         applyStageVisibilityImmediate();
@@ -732,10 +664,10 @@ public class SettingsActivity extends Activity {
         helpBody.setOrientation(LinearLayout.VERTICAL);
         helpBody.setPadding(dp(1), dp(2), dp(1), dp(12));
         String[] helpItems = {
-                "1. LSPosed 勾选「系统界面」与「FlClash」作用域",
-                "2. 更新后点首页「快捷重启」一键重载双进程",
-                "3. 置顶预览台支持点按展开/收起并同步当前真实节点与网速",
-                "4. 息屏自动零唤醒休眠；全包零联网权限，100% 纯本地离线运行"
+                "1. 在 LSPosed 勾选「系统界面」与「FlClash」，更新模块后点首页「快捷重启」。",
+                "2. 若显示已连接仍不上岛，请检查星流「外部应用接入」是否已开启 FlClash。",
+                "3. 星流默认开启「进入对应应用时隐藏」，打开 FlClash 前台时胶囊会自动隐藏，退回桌面即恢复。",
+                "4. 息屏期间暂停推送与采样，亮屏自动恢复；模块不申请联网权限，仅在本地运行。"
         };
         for (int i = 0; i < helpItems.length; i++) {
             TextView pill = ui.text(this, helpItems[i], 11.8f, ui.text, true);
@@ -788,7 +720,7 @@ public class SettingsActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(dp(2), 0, dp(2), 0);
 
-        head.addView(ui.text(this, "磁吸焦点转盘 (" + Ui.DASH_ICON_KEYS.length + ")", 13.8f, ui.text, true),
+        head.addView(ui.text(this, "选择图标 (" + Ui.DASH_ICON_KEYS.length + ")", 13.8f, ui.text, true),
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -925,7 +857,7 @@ public class SettingsActivity extends Activity {
 
         bottomRow.addView(railIndicator, new LinearLayout.LayoutParams(dp(50), dp(4.5f)));
 
-        TextView dockTip = ui.text(this, "左右滑动居中即选 · 长按看大图", 10.4f, ui.sub, false);
+        TextView dockTip = ui.text(this, "左右滑动切换 · 长按看大图", 10.4f, ui.sub, false);
         dockTip.setSingleLine(true);
         dockTip.setEllipsize(TextUtils.TruncateAt.END);
         dockTip.setGravity(Gravity.CENTER);
@@ -933,7 +865,7 @@ public class SettingsActivity extends Activity {
         bottomRow.addView(dockTip, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView zoomBtn = ui.text(this, "放大鉴赏", 10.5f, ui.accent, true);
+        TextView zoomBtn = ui.text(this, "查看大图", 10.5f, ui.accent, true);
         zoomBtn.setSingleLine(true);
         zoomBtn.setPadding(dp(8.5f), dp(3f), dp(8.5f), dp(3f));
         zoomBtn.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
@@ -1412,7 +1344,7 @@ public class SettingsActivity extends Activity {
 
         final TextView toggleOlderBtn = ui.text(
                 this,
-                olderLogsExpanded ? "收起早期历史版本" : "展开更早历史版本（v13 – v38）",
+                olderLogsExpanded ? "收起早期版本" : "展开早期版本（v13 – v41）",
                 11.8f, ui.accent, true);
         toggleOlderBtn.setGravity(Gravity.CENTER);
         toggleOlderBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -1422,7 +1354,7 @@ public class SettingsActivity extends Activity {
             boolean open = olderBox.getVisibility() != View.VISIBLE;
             olderLogsExpanded = open;
             olderBox.setVisibility(open ? View.VISIBLE : View.GONE);
-            toggleOlderBtn.setText(open ? "收起早期历史版本" : "展开更早历史版本（v13 – v38）");
+            toggleOlderBtn.setText(open ? "收起早期版本" : "展开早期版本（v13 – v41）");
         });
         wrap.addView(toggleOlderBtn, Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1528,314 +1460,6 @@ public class SettingsActivity extends Activity {
         return row;
     }
 
-    // ─────────────────────── 50.00% 中线磁吸微震与 ‹ / › 长按连续步进厚胶囊滑块 ───────────────────────
-
-    private View buildCardTextPositionSlider(boolean centerEnabled) {
-        posSliderSection = new LinearLayout(this);
-        posSliderSection.setOrientation(LinearLayout.VERTICAL);
-        posSliderSection.setPadding(dp(2), dp(2), dp(2), dp(13));
-        posSliderSection.setVisibility(centerEnabled ? View.VISIBLE : View.GONE);
-
-        int initBp = Ui.getCardTextPosBp(this);
-
-        LinearLayout headRow = new LinearLayout(this);
-        headRow.setOrientation(LinearLayout.HORIZONTAL);
-        headRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView posLabelTv = ui.text(this, "水平中心位置", 13.2f, ui.sub, false);
-        posLabelTv.setSingleLine(true);
-        headRow.addView(posLabelTv);
-
-        // 重置胶囊移至左侧标题旁，点击弹出极光液态玻璃二次确认弹窗，杜绝误触
-        posResetTv = ui.text(this, "重置", 11.2f, ui.accent, true);
-        posResetTv.setSingleLine(true);
-        posResetTv.setPadding(dp(8.5f), dp(2.5f), dp(8.5f), dp(2.5f));
-        posResetTv.setBackground(ui.roundRing(ui.accentSoft, dp(99), Math.max(1, dp(0.8f)), ui.accentBorder));
-        posResetTv.setOnClickListener(v -> {
-            Ui.performClickHaptic(v);
-            showResetPositionConfirmDialog();
-        });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.leftMargin = dp(8);
-        headRow.addView(posResetTv, rlp);
-
-        headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-
-        int stepW = dp(31);
-        int stepH = dp(26);
-
-        TextView stepLeft = ui.text(this, "‹", 17.5f, ui.text, true);
-        stepLeft.setGravity(Gravity.CENTER);
-        stepLeft.setBackground(ui.podBg(this, 8.5f));
-        attachAutoRepeatStep(stepLeft, -STEP_BP);
-        headRow.addView(stepLeft, new LinearLayout.LayoutParams(stepW, stepH));
-
-        posValueTv = ui.text(this, Ui.formatCardTextPos(initBp), 13.6f, ui.accent, true);
-        posValueTv.setSingleLine(true);
-        if (Build.VERSION.SDK_INT >= 21) {
-            posValueTv.setFontFeatureSettings("tnum");
-        }
-        posValueTv.setMinWidth(dp(60));
-        posValueTv.setGravity(Gravity.CENTER);
-        headRow.addView(posValueTv);
-
-        TextView stepRight = ui.text(this, "›", 17.5f, ui.text, true);
-        stepRight.setGravity(Gravity.CENTER);
-        stepRight.setBackground(ui.podBg(this, 8.5f));
-        attachAutoRepeatStep(stepRight, STEP_BP);
-        headRow.addView(stepRight, new LinearLayout.LayoutParams(stepW, stepH));
-
-        posSliderSection.addView(headRow);
-
-        posCapsuleSlider = new CapsuleSliderView(
-                this,
-                ui.dark ? 0x24FFFFFF : 0x16131624,
-                ui.dark ? ui.accent : ui.accentFill,
-                ui.dark ? 0x50FFFFFF : 0x34131624,
-                initBp,
-                (bp, finished) -> {
-                    ensureCenterSwitchEnabled();
-                    if (!stageExpanded || stagePhase != PHASE_ACTIVE) {
-                        ensureStageActiveAndExpanded(true);
-                    }
-                    updatePositionReadoutUi(bp);
-                    long now = SystemClock.elapsedRealtime();
-                    boolean shouldBroadcast = finished || (now - lastDragBroadcastElapsed >= DRAG_BROADCAST_INTERVAL_MS);
-                    Ui.setCardTextPosBp(SettingsActivity.this, bp, shouldBroadcast);
-                    if (shouldBroadcast) {
-                        lastDragBroadcastElapsed = now;
-                    }
-                    updateStageExpTextPositions();
-                });
-        posSliderSection.addView(posCapsuleSlider, Ui.lp(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(34), dp(6), 0));
-
-        updatePositionReadoutUi(initBp);
-        return posSliderSection;
-    }
-
-    private void attachAutoRepeatStep(final View btn, final int deltaBp) {
-        final Runnable repeatTask = new Runnable() {
-            @Override
-            public void run() {
-                if (!btn.isPressed() || isFinishing()) return;
-                Ui.performTickHaptic(btn);
-                long now = SystemClock.elapsedRealtime();
-                boolean shouldBroadcast = (now - lastDragBroadcastElapsed >= DRAG_BROADCAST_INTERVAL_MS);
-                nudgePositionBp(deltaBp, shouldBroadcast);
-                if (shouldBroadcast) {
-                    lastDragBroadcastElapsed = now;
-                }
-                repeatHandler.postDelayed(this, AUTO_REPEAT_INTERVAL_MS);
-            }
-        };
-
-        btn.setOnTouchListener((v, event) -> {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                v.setPressed(true);
-                v.setAlpha(0.55f);
-                Ui.performTickHaptic(v);
-                nudgePositionBp(deltaBp, true);
-                lastDragBroadcastElapsed = SystemClock.elapsedRealtime();
-                repeatHandler.removeCallbacks(repeatTask);
-                repeatHandler.postDelayed(repeatTask, AUTO_REPEAT_INITIAL_MS);
-                return true;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                v.setPressed(false);
-                v.setAlpha(1.0f);
-                repeatHandler.removeCallbacks(repeatTask);
-                Ui.setCardTextPosBp(SettingsActivity.this, Ui.getCardTextPosBp(SettingsActivity.this), true);
-                lastDragBroadcastElapsed = SystemClock.elapsedRealtime();
-                return true;
-            }
-            return false;
-        });
-    }
-
-    private void ensureCenterSwitchEnabled() {
-        if (centerLiquidSwitch != null && !centerLiquidSwitch.isChecked()) {
-            centerLiquidSwitch.setChecked(true, true, false);
-            Ui.setCenterCardText(this, true);
-        }
-        if (posSliderSection != null && posSliderSection.getVisibility() != View.VISIBLE) {
-            posSliderSection.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private void nudgePositionBp(int deltaBp, boolean broadcast) {
-        int cur = Ui.getCardTextPosBp(this);
-        setPositionBpFromControl(cur + deltaBp, broadcast);
-    }
-
-    private void setPositionBpFromControl(int targetBp, boolean broadcast) {
-        int clean = Ui.clampCardTextPosBp(targetBp);
-        ensureCenterSwitchEnabled();
-        if (!stageExpanded || stagePhase != PHASE_ACTIVE) {
-            ensureStageActiveAndExpanded(true);
-        }
-        if (posCapsuleSlider != null) {
-            posCapsuleSlider.setProgressBp(clean);
-        }
-        updatePositionReadoutUi(clean);
-        Ui.setCardTextPosBp(this, clean, broadcast);
-        updateStageExpTextPositions();
-    }
-
-    private void showResetPositionConfirmDialog() {
-        if (!isAlive()) return;
-        dismissActiveDialog();
-        String curPos = Ui.formatCardTextPos(Ui.getCardTextPosBp(this));
-        activeDialog = ui.showConfirmDialog(
-                this,
-                "重置水平位置",
-                "确定将当前位置（" + curPos + "）恢复为默认的 50.00% 整卡居中吗？",
-                null,
-                "取消",
-                "重置",
-                () -> setPositionBpFromControl(Ui.DEFAULT_CARD_TEXT_POS_BP, true));
-    }
-
-    private void updatePositionReadoutUi(int bp) {
-        if (posValueTv != null) {
-            posValueTv.setText(Ui.formatCardTextPos(bp));
-        }
-        if (posResetTv != null) {
-            boolean isDefault = (bp == Ui.DEFAULT_CARD_TEXT_POS_BP);
-            posResetTv.setVisibility(isDefault ? View.GONE : View.VISIBLE);
-        }
-    }
-
-    private static final class CapsuleSliderView extends View {
-        interface Listener {
-            void onChanged(int bp, boolean finished);
-        }
-
-        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint thumbShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private final float trackHeightPx;
-        private final float thumbRadiusPx;
-        private final float tickRadiusPx;
-        private final Listener listener;
-        private int progressBp;
-        private boolean snappedCenterDuringTouch = false;
-
-        CapsuleSliderView(Context c, int trackColor, int fillColor, int tickColor,
-                          int initialBp, Listener listener) {
-            super(c);
-            this.progressBp = Ui.clampCardTextPosBp(initialBp);
-            this.listener = listener;
-            this.trackHeightPx = Ui.dp(c, 24);
-            this.thumbRadiusPx = Ui.dp(c, 8f);
-            this.tickRadiusPx = Math.max(2f, Ui.dp(c, 1.8f));
-
-            trackPaint.setStyle(Paint.Style.FILL);
-            trackPaint.setColor(trackColor);
-
-            fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(fillColor);
-
-            tickPaint.setStyle(Paint.Style.FILL);
-            tickPaint.setColor(tickColor);
-
-            thumbShadowPaint.setStyle(Paint.Style.FILL);
-            thumbShadowPaint.setColor(0x24000000);
-
-            thumbPaint.setStyle(Paint.Style.FILL);
-            thumbPaint.setColor(0xFFFFFFFF);
-        }
-
-        void setProgressBp(int bp) {
-            int clean = Ui.clampCardTextPosBp(bp);
-            if (this.progressBp != clean) {
-                this.progressBp = clean;
-                invalidate();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            float cy = h * 0.5f;
-            float r = Math.min(trackHeightPx * 0.5f, h * 0.5f);
-            float top = cy - r;
-            float bottom = cy + r;
-
-            rect.set(0f, top, w, bottom);
-            canvas.drawRoundRect(rect, r, r, trackPaint);
-
-            canvas.drawCircle(w * 0.5f, cy, tickRadiusPx, tickPaint);
-
-            float travel = Math.max(1f, w - 2f * r);
-            float thumbCx = r + travel * (progressBp / 10000f);
-            rect.set(0f, top, Math.min(w, thumbCx + r), bottom);
-            canvas.drawRoundRect(rect, r, r, fillPaint);
-
-            canvas.drawCircle(thumbCx, cy + 1f, thumbRadiusPx + 0.8f, thumbShadowPaint);
-            canvas.drawCircle(thumbCx, cy, thumbRadiusPx, thumbPaint);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                ViewParent parent = getParent();
-                if (parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(true);
-                }
-                snappedCenterDuringTouch = (progressBp == Ui.DEFAULT_CARD_TEXT_POS_BP);
-                updateFromTouch(event.getX(), false);
-                return true;
-            } else if (action == MotionEvent.ACTION_MOVE) {
-                updateFromTouch(event.getX(), false);
-                return true;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                updateFromTouch(event.getX(), true);
-                snappedCenterDuringTouch = false;
-                return true;
-            }
-            return super.onTouchEvent(event);
-        }
-
-        private void updateFromTouch(float x, boolean finished) {
-            int w = getWidth();
-            if (w <= 0) return;
-            float r = Math.min(trackHeightPx * 0.5f, getHeight() * 0.5f);
-            float travel = Math.max(1f, w - 2f * r);
-            float ratio = (x - r) / travel;
-            if (ratio < 0f) ratio = 0f;
-            if (ratio > 1f) ratio = 1f;
-            int rawBp = Ui.clampCardTextPosBp(Math.round(ratio * 10000f));
-
-            int newBp = rawBp;
-            if (Math.abs(rawBp - Ui.DEFAULT_CARD_TEXT_POS_BP) <= SNAP_CENTER_RADIUS_BP) {
-                newBp = Ui.DEFAULT_CARD_TEXT_POS_BP;
-                if (!snappedCenterDuringTouch) {
-                    snappedCenterDuringTouch = true;
-                    Ui.performTickHaptic(this);
-                }
-            } else {
-                snappedCenterDuringTouch = false;
-            }
-
-            if (newBp != progressBp || finished) {
-                progressBp = newBp;
-                invalidate();
-                if (listener != null) {
-                    listener.onChanged(newBp, finished);
-                }
-            }
-        }
-    }
-
     // ─────────────────────── 置顶可互动星河岛弹性预览台（真实节点与实时网速同步） ───────────────────────
 
     private View buildLivePreviewStage() {
@@ -1887,57 +1511,56 @@ public class SettingsActivity extends Activity {
             userTouchedStage = true;
             setStageExpanded(false, true);
         });
-        stageExpBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) != (or - ol)) {
-                v.post(this::updateStageExpTextPositions);
-            }
-        });
 
-        FrameLayout expTop = new FrameLayout(this);
+        LinearLayout expTop = new LinearLayout(this);
         this.stageExpTopHeader = expTop;
+        expTop.setOrientation(LinearLayout.HORIZONTAL);
+        expTop.setGravity(Gravity.CENTER_VERTICAL);
         expTop.setMinimumHeight(dp(46));
 
         stageExpIconView = new ImageView(this);
         stageExpIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int expIconPx = dp(46);
-        expTop.addView(stageExpIconView, new FrameLayout.LayoutParams(
-                expIconPx, expIconPx, Gravity.START | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams expIconLp = new LinearLayout.LayoutParams(expIconPx, expIconPx);
+        expIconLp.rightMargin = dp(10);
+        expTop.addView(stageExpIconView, expIconLp);
 
         LinearLayout textStack = new LinearLayout(this);
         textStack.setOrientation(LinearLayout.VERTICAL);
-        textStack.setClipChildren(false);
-        textStack.setClipToPadding(false);
 
         stageExpTitleView = ui.text(this, "香港节点", 15.2f, 0xFFFFFFFF, true);
         stageExpTitleView.setSingleLine(true);
         stageExpTitleView.setEllipsize(TextUtils.TruncateAt.END);
         textStack.addView(stageExpTitleView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         stageExpSubtitleView = ui.text(this, "运行中 · 15 分钟", 12f, 0xB3E2E8F5, false);
         stageExpSubtitleView.setSingleLine(true);
         stageExpSubtitleView.setEllipsize(TextUtils.TruncateAt.END);
         stageExpSubtitleView.setPadding(0, dp(2), 0, 0);
         textStack.addView(stageExpSubtitleView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        expTop.addView(textStack, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL));
+        expTop.addView(textStack, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        stageExpCompactStopBtn = ui.text(this, "暂停", 12.2f, 0xFFF87171, true);
+        // 紧凑单行与详情仪表盘统一使用星河岛 v8 DESTRUCTIVE 语义（无边通透绯红柔雾底 + 柔和珊瑚字）
+        stageExpCompactStopBtn = ui.text(this, "停止", 12.3f, 0xFFFF8B8B, true);
         stageExpCompactStopBtn.setGravity(Gravity.CENTER);
-        stageExpCompactStopBtn.setPadding(dp(13.5f), dp(5.5f), dp(13.5f), dp(5.5f));
+        stageExpCompactStopBtn.setSingleLine(true);
+        stageExpCompactStopBtn.setMinimumHeight(dp(34));
+        stageExpCompactStopBtn.setPadding(dp(14f), dp(6f), dp(14f), dp(6f));
+        stageExpCompactStopBtn.setBackground(ui.roundRing(0x36EF4444, dp(99), 0, 0));
         stageExpCompactStopBtn.setOnClickListener(v -> {
             if (!stageExpanded || stagePhase != PHASE_ACTIVE) return;
             Ui.performClickHaptic(v);
             triggerStageStopOutro();
         });
-        expTop.addView(stageExpCompactStopBtn, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.END | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams cBtnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        cBtnLp.leftMargin = dp(8);
+        expTop.addView(stageExpCompactStopBtn, cBtnLp);
 
         stageExpBox.addView(expTop, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1945,7 +1568,23 @@ public class SettingsActivity extends Activity {
         stageDashTilesBox = new LinearLayout(this);
         stageDashTilesBox.setOrientation(LinearLayout.HORIZONTAL);
         stageExpBox.addView(stageDashTilesBox, Ui.lp(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(10.5f), 0));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(10f), 0));
+
+        // 详情仪表盘（DetailsCard）底部通栏全圆角停止胶囊（对齐星河岛 v8 DESTRUCTIVE：无边通透绯红柔雾底 + 柔和珊瑚字）
+        stageDashBottomStopBtn = ui.text(this, "停止", 12.5f, 0xFFFF8B8B, true);
+        stageDashBottomStopBtn.setGravity(Gravity.CENTER);
+        stageDashBottomStopBtn.setSingleLine(true);
+        stageDashBottomStopBtn.setMinimumHeight(dp(35));
+        stageDashBottomStopBtn.setPadding(dp(14f), dp(7f), dp(14f), dp(7f));
+        stageDashBottomStopBtn.setBackground(ui.roundRing(0x36EF4444, dp(99), 0, 0));
+        stageDashBottomStopBtn.setVisibility(View.GONE);
+        stageDashBottomStopBtn.setOnClickListener(v -> {
+            if (!stageExpanded || stagePhase != PHASE_ACTIVE) return;
+            Ui.performClickHaptic(v);
+            triggerStageStopOutro();
+        });
+        stageExpBox.addView(stageDashBottomStopBtn, Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, dp(8.5f), 0));
 
         // 双栏大字卡（MirrorCard）1:1 真机还原预览容器：左中右三列无框通透高亮白字（↑速率 | 节点 | ↓速率）+ 底部副行
         stageMirrorBox = new LinearLayout(this);
@@ -2116,7 +1755,7 @@ public class SettingsActivity extends Activity {
         footRow.setOrientation(LinearLayout.HORIZONTAL);
         footRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        stageHintTv = ui.text(this, "点胶囊展开 · FlClash 未运行时显示示例", 10.5f, 0xBFE0E6FA, false);
+        stageHintTv = ui.text(this, "点胶囊展开 · 当前为示例数据", 10.5f, 0xBFE0E6FA, false);
         stageHintTv.setSingleLine(true);
         stageHintTv.setEllipsize(TextUtils.TruncateAt.END);
         footRow.addView(stageHintTv, new LinearLayout.LayoutParams(
@@ -2180,6 +1819,10 @@ public class SettingsActivity extends Activity {
         if (stageExpCompactStopBtn != null) {
             stageExpCompactStopBtn.setClickable(expInteractive);
             stageExpCompactStopBtn.setEnabled(expInteractive);
+        }
+        if (stageDashBottomStopBtn != null) {
+            stageDashBottomStopBtn.setClickable(expInteractive);
+            stageDashBottomStopBtn.setEnabled(expInteractive);
         }
         boolean capInteractive = !expInteractive;
         if (stageCapsRow != null) {
@@ -2255,9 +1898,6 @@ public class SettingsActivity extends Activity {
 
         if (stageExpBox == null || stageCapsRow == null || !animate) {
             applyStageVisibilityImmediate();
-            if (stageExpBox != null) {
-                stageExpBox.post(this::updateStageExpTextPositions);
-            }
             return;
         }
 
@@ -2282,11 +1922,7 @@ public class SettingsActivity extends Activity {
                 stageExpBox.setTranslationY(topCollapseOffsetPx);
                 stageExpBox.setAlpha(0f);
             }
-            updateStageExpTextPositions();
-            stageExpBox.post(() -> {
-                syncStageTopPivot();
-                updateStageExpTextPositions();
-            });
+            stageExpBox.post(this::syncStageTopPivot);
             stageExpBox.animate()
                     .setStartDelay(0L)
                     .scaleX(1f)
@@ -2405,52 +2041,6 @@ public class SettingsActivity extends Activity {
         return 0xFF000000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
     }
 
-    private void updateStageExpTextPositions() {
-        if (stageExpBox == null || stageExpTitleView == null || stageExpSubtitleView == null) {
-            return;
-        }
-        int cardW = stageExpBox.getWidth();
-        if (cardW <= 0) {
-            stageExpBox.post(this::updateStageExpTextPositions);
-            return;
-        }
-        int expPad = dp(13);
-        int topW = Math.max(1, cardW - expPad * 2);
-        int minLeft = dp(46 + 8);
-        int rightBtnW = (stageExpCompactStopBtn != null && stageExpCompactStopBtn.getVisibility() == View.VISIBLE)
-                ? (stageExpCompactStopBtn.getWidth() > 0 ? stageExpCompactStopBtn.getWidth() : dp(56))
-                : 0;
-        int maxRight = Math.max(minLeft + dp(24), topW - rightBtnW - dp(8));
-        int availW = Math.max(dp(24), maxRight - minLeft);
-
-        stageExpTitleView.setMaxWidth(availW);
-        stageExpSubtitleView.setMaxWidth(availW);
-
-        boolean center = Ui.isCenterCardText(this);
-        if (!center) {
-            stageExpTitleView.setTranslationX(minLeft);
-            stageExpSubtitleView.setTranslationX(minLeft);
-            return;
-        }
-
-        int posBp = Ui.getCardTextPosBp(this);
-        float targetCenterInTop = (cardW * (posBp / 10000f)) - expPad;
-        applyFullCardLinePosition(stageExpTitleView, targetCenterInTop, minLeft, maxRight, availW);
-        applyFullCardLinePosition(stageExpSubtitleView, targetCenterInTop, minLeft, maxRight, availW);
-    }
-
-    private void applyFullCardLinePosition(TextView tv, float targetCenterInTop,
-                                           int minLeft, int maxRight, int availW) {
-        CharSequence cs = tv.getText();
-        float naturalW = (cs == null || cs.length() == 0) ? 0f : tv.getPaint().measureText(cs.toString());
-        float renderW = Math.min(naturalW, (float) availW);
-        float desiredLeft = targetCenterInTop - (renderW * 0.5f);
-        float maxLeft = maxRight - renderW;
-        if (desiredLeft > maxLeft) desiredLeft = maxLeft;
-        if (desiredLeft < minLeft) desiredLeft = minLeft;
-        tv.setTranslationX(desiredLeft);
-    }
-
     private void ensureDashTilesStructure(int count) {
         if (stageDashTilesBox == null) return;
         if (builtDashTileCount == count && stageDashTileValues != null && stageDashTileValues.length == count) {
@@ -2462,12 +2052,47 @@ public class SettingsActivity extends Activity {
         String[] labels = (count == 2)
                 ? new String[]{"↑ 上传", "↓ 下载"}
                 : new String[]{"↑ 上传", "↓ 下载", "CPU", "内存"};
-        float valSp = (count == 2) ? 14.2f : 12.2f;
+        float valSp = (count == 2) ? 14.2f : 12.0f;
+        boolean fourCols = (count == 4);
         for (int i = 0; i < count; i++) {
             TextView[] holder = new TextView[1];
-            View tile = buildStageTile(labels[i], "—", valSp, holder);
+            View tile = buildStageTile(labels[i], "—", valSp, fourCols, holder);
             stageDashTileValues[i] = holder[0];
-            stageDashTilesBox.addView(tile, Ui.equalCol(this, i < count - 1));
+            float initWeight = fourCols ? (i < 2 ? 1.15f : 0.85f) : 1f;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, initWeight);
+            if (i < count - 1) {
+                lp.rightMargin = dp(fourCols ? 6f : 7f);
+            }
+            stageDashTilesBox.addView(tile, lp);
+        }
+    }
+
+    /** 模拟星河岛 v8 明细卡（DetailsCard）2–4 格按文字视觉宽度智能分配列宽，防止含小数速率截断。 */
+    private void syncDashTileVisualWeights() {
+        if (stageDashTilesBox == null || stageDashTileValues == null || builtDashTileCount != 4) {
+            return;
+        }
+        if (stageDashTilesBox.getChildCount() != 4) return;
+        float padPx = dp(17f);
+        float minSpan = dp(48f);
+        boolean changed = false;
+        for (int i = 0; i < 4; i++) {
+            View child = stageDashTilesBox.getChildAt(i);
+            TextView valTv = stageDashTileValues[i];
+            if (child == null || valTv == null) continue;
+            CharSequence cs = valTv.getText();
+            float vw = (cs == null || cs.length() == 0) ? 0f : valTv.getPaint().measureText(cs.toString());
+            float labelFloor = (i < 2) ? dp(35f) : dp(25f);
+            float targetW = Math.max(minSpan, Math.max(vw, labelFloor) + padPx);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) child.getLayoutParams();
+            if (lp != null && Math.abs(lp.weight - targetW) > dp(1.5f)) {
+                lp.weight = targetW;
+                changed = true;
+            }
+        }
+        if (changed) {
+            stageDashTilesBox.requestLayout();
         }
     }
 
@@ -2513,7 +2138,7 @@ public class SettingsActivity extends Activity {
                     : "运行中 · 少于 1 分钟";
             cpuVal = (liveCpuText != null && !liveCpuText.isEmpty()) ? liveCpuText : "0%";
             memVal = (liveMemText != null && !liveMemText.isEmpty()) ? liveMemText : "—";
-            stopLabel = (liveActionLabel != null && !liveActionLabel.isEmpty()) ? liveActionLabel : "暂停";
+            stopLabel = (liveActionLabel != null && !liveActionLabel.isEmpty()) ? liveActionLabel : "停止";
         } else {
             activeTitle = "香港节点";
             upRaw = "24.6KB";
@@ -2521,31 +2146,35 @@ public class SettingsActivity extends Activity {
             dashSubText = "运行中 · 15 分钟";
             cpuVal = "1.2%";
             memVal = "68MB";
-            stopLabel = "暂停";
+            stopLabel = "停止";
         }
+        final String outroText = Bridge.resolveOutroText(stopLabel);
 
         stageExpTitleView.setText(activeTitle);
         stageExpCompactStopBtn.setText(stopLabel);
+        if (stageDashBottomStopBtn != null) {
+            stageDashBottomStopBtn.setText(stopLabel);
+        }
 
         // 底部互动提示与按钮文案
         boolean showExp = stageExpanded && (stagePhase == PHASE_ACTIVE);
         if (stageToggleBtn != null && stageHintTv != null) {
             if (stagePhase == PHASE_STOPPED) {
-                stageToggleBtn.setText("▶ 恢复预览");
-                stageHintTv.setText("已演示暂停退场 · 点胶囊恢复预览");
+                stageToggleBtn.setText("恢复预览");
+                stageHintTv.setText("已停止 · 点胶囊恢复");
             } else if (stagePhase == PHASE_OUTRO) {
-                stageToggleBtn.setText("退场中…");
-                stageHintTv.setText("正在演示原生 Outro「已暂停」退场…");
+                stageToggleBtn.setText("收起中…");
+                stageHintTv.setText("正在收起（" + outroText + "）…");
             } else if (showExp) {
                 stageToggleBtn.setText("收起胶囊");
                 stageHintTv.setText(liveProxyRunning
-                        ? "点卡片收起 · 已同步当前真实节点与网速"
-                        : "点卡片收起 · FlClash 未运行时显示示例");
+                        ? "点卡片收起 · 当前为实时网速"
+                        : "点卡片收起 · 当前为示例数据");
             } else {
                 stageToggleBtn.setText("展开卡片");
                 stageHintTv.setText(liveProxyRunning
-                        ? "点胶囊展开 · 已同步当前真实节点与网速"
-                        : "点胶囊展开 · FlClash 未运行时显示示例");
+                        ? "点胶囊展开 · 当前为实时网速"
+                        : "点胶囊展开 · 当前为示例数据");
             }
         }
 
@@ -2561,7 +2190,7 @@ public class SettingsActivity extends Activity {
             stageCapLeftRate.setVisibility(View.GONE);
             stageCapCameraHole.setVisibility(View.GONE);
             stageCapRightRate.setVisibility(View.VISIBLE);
-            stageCapRightRate.setText("✓ 已暂停");
+            stageCapRightRate.setText("✓ " + outroText);
             stageCapRightRate.setTextColor(0xFFF87171);
             if (stageSubPill != null) stageSubPill.setVisibility(View.GONE);
         } else if (stagePhase == PHASE_STOPPED) {
@@ -2569,7 +2198,7 @@ public class SettingsActivity extends Activity {
             stageCapLeftRate.setVisibility(View.GONE);
             stageCapCameraHole.setVisibility(View.VISIBLE);
             stageCapRightRate.setVisibility(View.VISIBLE);
-            stageCapRightRate.setText("已休眠 · 点此开启");
+            stageCapRightRate.setText("已停止 · 点此恢复");
             stageCapRightRate.setTextColor(0xFF9CA3AF);
             if (stageSubPill != null) stageSubPill.setVisibility(View.GONE);
         } else {
@@ -2626,10 +2255,11 @@ public class SettingsActivity extends Activity {
             }
         }
 
-        // 展开态大卡内容更新（支持紧凑单行、详情仪表盘与双栏大字卡三种样式实时切换预览）
+        // 展开态大卡内容更新（1:1 对应星河岛 v8 紧凑单行、详情仪表盘与双栏大字卡模板）
         if (isMirror) {
             if (stageExpTopHeader != null) stageExpTopHeader.setVisibility(View.GONE);
             stageDashTilesBox.setVisibility(View.GONE);
+            if (stageDashBottomStopBtn != null) stageDashBottomStopBtn.setVisibility(View.GONE);
             if (stageMirrorBox != null) {
                 stageMirrorBox.setVisibility(View.VISIBLE);
                 stageMirrorTitleView.setText(Bridge.compactMirrorCenterTitle(activeTitle));
@@ -2652,14 +2282,13 @@ public class SettingsActivity extends Activity {
 
         if (stageExpTopHeader != null) stageExpTopHeader.setVisibility(View.VISIBLE);
         if (stageMirrorBox != null) stageMirrorBox.setVisibility(View.GONE);
-        stageExpCompactStopBtn.setVisibility(View.VISIBLE);
         if (isDash) {
             stageExpSubtitleView.setText(dashSubText);
-            stageExpCompactStopBtn.setTextColor(0xFFF87171);
-            stageExpCompactStopBtn.setBackground(
-                    ui.roundRing(0x3DEF4444, dp(99), Math.max(1, dp(0.8f)), 0x4DF87171));
-
+            stageExpCompactStopBtn.setVisibility(View.GONE);
             stageDashTilesBox.setVisibility(View.VISIBLE);
+            if (stageDashBottomStopBtn != null) {
+                stageDashBottomStopBtn.setVisibility(View.VISIBLE);
+            }
             if ("both".equals(Ui.getDashboardMetrics(this))) {
                 ensureDashTilesStructure(2);
                 stageDashTileValues[0].setText(Bridge.wideTileRate(upRaw));
@@ -2670,19 +2299,18 @@ public class SettingsActivity extends Activity {
                 stageDashTileValues[1].setText(Bridge.compactTileRate(downRaw));
                 stageDashTileValues[2].setText(cpuVal);
                 stageDashTileValues[3].setText(memVal);
+                syncDashTileVisualWeights();
             }
         } else {
             stageExpSubtitleView.setText(Bridge.cardSubtitle("↑" + upRaw, "↓" + downRaw));
-            stageExpCompactStopBtn.setTextColor(islandAccent);
-            stageExpCompactStopBtn.setBackground(ui.roundRing(
-                    (0x33000000 | (islandAccent & 0x00FFFFFF)),
-                    dp(99),
-                    Math.max(1, dp(0.8f)),
-                    (0x5C000000 | (islandAccent & 0x00FFFFFF))));
+            stageExpCompactStopBtn.setVisibility(View.VISIBLE);
+            stageExpCompactStopBtn.setTextColor(0xFFFF8B8B);
+            stageExpCompactStopBtn.setBackground(ui.roundRing(0x36EF4444, dp(99), 0, 0));
             stageDashTilesBox.setVisibility(View.GONE);
+            if (stageDashBottomStopBtn != null) {
+                stageDashBottomStopBtn.setVisibility(View.GONE);
+            }
         }
-
-        updateStageExpTextPositions();
     }
 
     /** 置顶预览台右侧副岛小圆球外圈实时进度环渲染层（1:1 对应 SDK Satellite.progress 方案 A）。 */
@@ -2731,18 +2359,23 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private View buildStageTile(String labelStr, String valStr, float valSp, TextView[] outValueHolder) {
+    private View buildStageTile(String labelStr, String valStr, float valSp, boolean fourCols,
+                                TextView[] outValueHolder) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setPadding(dp(10.5f), dp(8.5f), dp(10.5f), dp(8.5f));
-        tile.setBackground(ui.roundRing(0x16FFFFFF, dp(15), Math.max(1, dp(0.7f)), 0x12FFFFFF));
+        int padH = dp(fourCols ? 8.5f : 10.5f);
+        tile.setPadding(padH, dp(8.5f), padH, dp(8.5f));
+        // 对齐星河岛 v8 无边柔雾数据托盘规范（去除硬描边）
+        tile.setBackground(ui.roundRing(0x17FFFFFF, dp(14), 0, 0));
 
         TextView k = ui.text(this, labelStr, 10.5f, 0xA6E2E8F5, false);
         k.setSingleLine(true);
+        k.setEllipsize(TextUtils.TruncateAt.END);
         tile.addView(k);
 
         TextView v = ui.text(this, valStr, valSp, 0xFFFFFFFF, true);
         v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 21) {
             v.setFontFeatureSettings("tnum");
         }

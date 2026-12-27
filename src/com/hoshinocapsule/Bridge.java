@@ -18,6 +18,8 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
@@ -48,8 +50,12 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.io.FileInputStream;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -58,10 +64,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 在 FlClash 进程里把前台通知里的实时网速投送到星河岛。
  * - 顶部状态栏胶囊真像素测量挖孔左右平衡 + 高速流量（>= 1.0 MB/s）主题强调色动态点亮；
- * - 顶部胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动；
- * - 展开大卡片标题与副标题按整卡宽度绝对居中（默认 50.00%，支持 0.00%–100.00% 连续无极微调）；
+ * - 顶部胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动，卡片文字遵循星河岛原生左对齐规范；
+ * - 横屏纵向胶囊采用单侧精简速率（四行分组以内），停止操作统一采用 DESTRUCTIVE 语义与「已停止」Outro 收尾；
  * - 亮屏动态 setStaleAt 超时防杀后台幽灵胶囊，息屏前自动解除超时并进入零唤醒深度休眠；
- * - 关闭代理时播放原生 Outro 丝滑收尾动画；
  * - 冷启动自动向常驻 SystemUI 拉取最新配置缓存，并在 onForeground 入口做零分配短路去重。
  */
 final class Bridge {
@@ -78,15 +83,12 @@ final class Bridge {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_SATELLITE_RING = "satellite_ring";
-    private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
-    private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
 
     /** 副岛小圆球实时网速负载环（方案 A）：16 KB/s 起亮环，10 MB/s 满环，按 5%（1/20）步进防抖。 */
     private static final long SAT_IDLE_THRESHOLD_BPS = 16L * 1024L;
     private static final double SAT_MIN_LOG = Math.log(16.0 * 1024.0);
     private static final double SAT_MAX_LOG = Math.log(10.0 * 1024.0 * 1024.0);
 
-    private static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
     private static final long UI_LEASE_MS = 8000L;
     /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收残留胶囊）。 */
     private static final long STALE_TIMEOUT_MS = 30000L;
@@ -106,13 +108,6 @@ final class Bridge {
     private static final float CAPSULE_ICON_SLOT_DP = 24.5f;
     private static final float MAX_CAPSULE_BALANCE_DP = 108.0f;
     private static final float CAPSULE_RATE_SP = 12.5f;
-
-    /** 星流展开卡片外边距、头部文本起点及字号（用于整卡宽度绝对居中与 0.01% 精度水平定位测量）。 */
-    private static final float CARD_OUTER_MARGIN_DP = 12.0f;
-    private static final float CARD_INNER_EDGE_DP = 29.0f;
-    private static final float CARD_TEXT_START_DP = 83.0f;
-    private static final float CARD_TITLE_SP = 18.0f;
-    private static final float CARD_SUBTITLE_SP = 14.5f;
 
     private static volatile ScheduledExecutorService workExec;
     private static final AtomicBoolean RETRY_SCHEDULED = new AtomicBoolean(false);
@@ -136,10 +131,8 @@ final class Bridge {
         return w;
     }
 
-    /** 仅在单线程 work() 上懒加载并复用的文字测量画笔与缓冲，减少跨进程类加载与每秒分配开销。 */
+    /** 仅在单线程 work() 上懒加载并复用的胶囊文字测量画笔与缓冲，减少跨进程类加载与每秒分配开销。 */
     private static Paint capsulePaint;
-    private static Paint titlePaint;
-    private static Paint subPaint;
     private static final int[] SPACE_COUNTS_BUF = new int[3];
     private static final int[] SPACE_COUNTS_BUF_2 = new int[3];
     private static final byte[] STATM_BUF = new byte[96];
@@ -151,22 +144,8 @@ final class Bridge {
         return capsulePaint;
     }
 
-    private static Paint getTitlePaint() {
-        if (titlePaint == null) titlePaint = createMeasurePaint(true);
-        return titlePaint;
-    }
-
-    private static Paint getSubPaint() {
-        if (subPaint == null) subPaint = createMeasurePaint(false);
-        return subPaint;
-    }
-
     private static float cachedCapPxSize = -1f;
     private static float cachedCapFigW, cachedCapSpW, cachedCapHairW;
-    private static float cachedTitlePxSize = -1f;
-    private static float cachedTitleFigW, cachedTitleSpW, cachedTitleHairW;
-    private static float cachedSubPxSize = -1f;
-    private static float cachedSubFigW, cachedSubSpW, cachedSubHairW;
 
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
     private static final AtomicBoolean PM_FALLBACK_HOOKED = new AtomicBoolean(false);
@@ -198,10 +177,6 @@ final class Bridge {
     private static volatile String accentKey = "blue";
     /** 退居副岛小圆球时是否按实时流量显示外圈负载进度环（方案 A：闲置自动隐环，默认 true）。 */
     private static volatile boolean satelliteRing = true;
-    /** 是否启用展开大卡片顶部配置名与副标题整卡水平居中/定位（默认 true）。 */
-    private static volatile boolean centerCardText = true;
-    /** 展开大卡片文字按整卡宽度定位百分比（万分比基点：5000 = 50.00% 整卡绝对正中）。 */
-    private static volatile int cardTextPosBp = DEFAULT_CARD_TEXT_POS_BP;
     /** 由 SystemUI 或模块主界面真实核验的本机星流宿主 HOST_PROTOCOL（>0 表示本机确已安装星流，用于兼容禁止读取应用列表与 HMA 隐藏）。 */
     private static volatile int verifiedHostProto = 0;
 
@@ -227,6 +202,7 @@ final class Bridge {
     private static volatile long lastPushedMetricsStamp = -1L;
     private static volatile boolean activityActive = false;
     private static volatile boolean suppressed = false;
+    private static volatile String lastPushResult = "";
     private static volatile long backoffUntilElapsed = 0L;
     private static volatile long lastStopClickElapsed = 0L;
     private static volatile long uiSubscribedUntilElapsed = 0L;
@@ -281,12 +257,6 @@ final class Bridge {
         return (d << 36) ^ (sp10 << 16) ^ shortSide;
     }
 
-    private static int clampPosBp(int bp) {
-        if (bp < 0) return 0;
-        if (bp > 10000) return 10000;
-        return bp;
-    }
-
     private static long resolvePageSize() {
         try {
             long sz = Os.sysconf(OsConstants._SC_PAGESIZE);
@@ -334,13 +304,12 @@ final class Bridge {
             IslandClient c = new IslandClient(appCtx);
             c.setCallback(new Cb());
             client = c;
-            c.connect();
+            connectWithVerifiedFallback(c);
             log("client created sdk=" + IslandClient.SDK_VERSION
                     + " proto=" + IslandClient.PROTOCOL_VERSION + " state=" + c.getState()
                     + " mode=" + capsuleMode + " cardStyle=" + cardStyle
                     + " dashMetrics=" + dashboardMetrics + " islandIcon=" + dashboardIcon
-                    + " accent=" + accentKey + " centerCardText=" + centerCardText
-                    + " cardTextPosBp=" + cardTextPosBp);
+                    + " accent=" + accentKey);
         } catch (Throwable t) {
             log("client init failed: " + t);
         }
@@ -361,53 +330,113 @@ final class Bridge {
         try {
             PackageManager pm = ctx.getPackageManager();
             if (pm == null) return;
-            Method target = null;
+            XposedInterface.Hooker hooker = chain -> {
+                Object pkgArg = chain.getArg(0);
+                if (!IslandModule.ASTRAFLOW.equals(pkgArg)) {
+                    return chain.proceed();
+                }
+                try {
+                    Object real = chain.proceed();
+                    if (real instanceof PackageInfo) {
+                        PackageInfo pi = (PackageInfo) real;
+                        if (pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
+                            int proto = pi.applicationInfo.metaData.getInt(
+                                    IslandModule.META_HOST_PROTOCOL, 0);
+                            if (proto > 0) {
+                                if (verifiedHostProto != proto) {
+                                    verifiedHostProto = proto;
+                                }
+                                return pi;
+                            }
+                        }
+                    }
+                    PackageInfo fallback = buildVerifiedHostPackageInfo();
+                    return fallback != null ? fallback : real;
+                } catch (Throwable t) {
+                    PackageInfo fallback = buildVerifiedHostPackageInfo();
+                    if (fallback != null) {
+                        return fallback;
+                    }
+                    throw t;
+                }
+            };
+            int hookedCount = 0;
+            Set<String> seenSigs = new HashSet<>();
             Class<?> cls = pm.getClass();
             while (cls != null && cls != Object.class) {
-                try {
-                    target = cls.getDeclaredMethod("getPackageInfo", String.class, int.class);
-                    break;
-                } catch (NoSuchMethodException ignored) {
-                    cls = cls.getSuperclass();
+                for (Method m : cls.getDeclaredMethods()) {
+                    String mName = m.getName();
+                    if (!"getPackageInfo".equals(mName) && !"getPackageInfoAsUser".equals(mName)) {
+                        continue;
+                    }
+                    Class<?>[] pTypes = m.getParameterTypes();
+                    if (pTypes.length < 2 || pTypes[0] != String.class) continue;
+                    StringBuilder sigSb = new StringBuilder(mName);
+                    for (Class<?> pt : pTypes) sigSb.append('#').append(pt.getName());
+                    if (!seenSigs.add(sigSb.toString())) continue;
+                    try {
+                        mod.hook(m)
+                                .setId("hoshinocapsule_flclash_host_vis_" + hookedCount)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(hooker);
+                        hookedCount++;
+                    } catch (Throwable ignored) {
+                    }
                 }
+                cls = cls.getSuperclass();
             }
-            if (target == null) return;
-            mod.hook(target)
-                    .setId("hoshinocapsule_flclash_host_vis")
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        Object pkgArg = chain.getArg(0);
-                        if (!IslandModule.ASTRAFLOW.equals(pkgArg)) {
-                            return chain.proceed();
-                        }
-                        try {
-                            Object real = chain.proceed();
-                            if (real instanceof PackageInfo) {
-                                PackageInfo pi = (PackageInfo) real;
-                                if (pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
-                                    int proto = pi.applicationInfo.metaData.getInt(
-                                            IslandModule.META_HOST_PROTOCOL, 0);
-                                    if (proto > 0) {
-                                        if (verifiedHostProto != proto) {
-                                            verifiedHostProto = proto;
-                                        }
-                                        return pi;
-                                    }
-                                }
-                            }
-                            PackageInfo fallback = buildVerifiedHostPackageInfo();
-                            return fallback != null ? fallback : real;
-                        } catch (Throwable t) {
-                            PackageInfo fallback = buildVerifiedHostPackageInfo();
-                            if (fallback != null) {
-                                return fallback;
-                            }
-                            throw t;
-                        }
-                    });
-            log("installed host visibility fallback for AstraFlow");
+            log("installed host visibility fallback for AstraFlow count=" + hookedCount);
         } catch (Throwable t) {
             log("host visibility fallback skip: " + t);
+        }
+    }
+
+    /**
+     * 纯 Java 直连兜底（不依赖系统框架层 PackageManager Hook）：
+     * 在 Android 16 / ColorOS 16 开启空白通行证、禁止读取应用列表或 HMA 深度拦截时，
+     * 若框架层 getPackageInfo Hook 被绕过导致 IslandClient.connect() 误判 NOT_INSTALLED，
+     * 但 SystemUI 或模块主进程已真实核验本机星流协议匹配（verifiedHostProto == PROTOCOL_VERSION），
+     * 则直接在主线程唤醒 IslandClient 的监听与向 SystemUI 的 REGISTER 握手。
+     */
+    private static void connectWithVerifiedFallback(final IslandClient c) {
+        if (c == null) return;
+        Runnable task = () -> {
+            try {
+                c.connect();
+                if (c.getState() == IslandClient.State.NOT_INSTALLED
+                        && verifiedHostProto == IslandClient.PROTOCOL_VERSION) {
+                    forceClientRegisterOnMain(c);
+                }
+            } catch (Throwable t) {
+                log("connect fallback err: " + t);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            new Handler(Looper.getMainLooper()).post(task);
+        }
+    }
+
+    private static void forceClientRegisterOnMain(IslandClient c) {
+        try {
+            Field desiredF = IslandClient.class.getDeclaredField("desired");
+            desiredF.setAccessible(true);
+            desiredF.setBoolean(c, true);
+            Field listeningF = IslandClient.class.getDeclaredField("listening");
+            listeningF.setAccessible(true);
+            if (!listeningF.getBoolean(c)) {
+                Method regReadyM = IslandClient.class.getDeclaredMethod("registerReadyReceiver");
+                regReadyM.setAccessible(true);
+                regReadyM.invoke(c);
+                listeningF.setBoolean(c, true);
+            }
+            Method regM = IslandClient.class.getDeclaredMethod("register");
+            regM.setAccessible(true);
+            regM.invoke(c);
+            log("direct register fallback activated (state=" + c.getState() + ")");
+        } catch (Throwable t) {
+            log("direct register fallback err: " + t);
         }
     }
 
@@ -452,8 +481,6 @@ final class Bridge {
             dashboardIcon = normalizeDashIcon(sp.getString(KEY_DASHBOARD_ICON, "crane"));
             accentKey = normalizeAccent(sp.getString(KEY_ACCENT, "blue"));
             satelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
-            centerCardText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
-            cardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
             verifiedHostProto = Math.max(0, sp.getInt(IslandModule.KEY_HOST_PROTO, 0));
         } catch (Throwable ignored) {
         }
@@ -530,9 +557,12 @@ final class Bridge {
         if (suppressed) {
             suppressed = false;
         }
+        if (verifiedHostProto <= 0 || c.getState() == IslandClient.State.NOT_INSTALLED) {
+            requestConfigSyncFromSystemUi();
+        }
         try {
-            c.connect();
-            log("auto-reconnect triggered (state=" + c.getState() + ")");
+            connectWithVerifiedFallback(c);
+            log("auto-reconnect triggered (state=" + c.getState() + ", hostProto=" + verifiedHostProto + ")");
         } catch (Throwable ignored) {
         }
     }
@@ -638,22 +668,6 @@ final class Bridge {
                 changed = true;
             }
         }
-        if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
-            boolean center = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
-            if (center != centerCardText) {
-                centerCardText = center;
-                if (ed != null) ed.putBoolean(KEY_CENTER_CARD_TEXT, center);
-                changed = true;
-            }
-        }
-        if (intent.hasExtra(KEY_CARD_TEXT_POS_BP)) {
-            int pos = clampPosBp(intent.getIntExtra(KEY_CARD_TEXT_POS_BP, DEFAULT_CARD_TEXT_POS_BP));
-            if (pos != cardTextPosBp) {
-                cardTextPosBp = pos;
-                if (ed != null) ed.putInt(KEY_CARD_TEXT_POS_BP, pos);
-                changed = true;
-            }
-        }
         if (ed != null) {
             try {
                 ed.apply();
@@ -663,8 +677,7 @@ final class Bridge {
         if (changed) {
             log("config bundle applied mode=" + capsuleMode + " align=" + capsuleAlign + " style=" + cardStyle
                     + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
-                    + " accent=" + accentKey + " satRing=" + satelliteRing + " center=" + centerCardText
-                    + " posBp=" + cardTextPosBp);
+                    + " accent=" + accentKey + " satRing=" + satelliteRing);
             invalidateAndPublish();
         }
     }
@@ -707,15 +720,6 @@ final class Bridge {
             return null;
         }
         return resolveCustomBadge(iconStyle, accent);
-    }
-
-    /** 依据右侧单行按钮文案动态估算紧凑单行卡片右侧保留安全宽度（dp）。 */
-    private static float resolveCompactRightReservedDp(String actionLabel) {
-        if (actionLabel == null || actionLabel.isEmpty()) {
-            return CARD_INNER_EDGE_DP;
-        }
-        int cpCount = actionLabel.codePointCount(0, actionLabel.length());
-        return Math.min(112f, 60f + 13.5f * Math.max(2, cpCount));
     }
 
     /**
@@ -771,91 +775,6 @@ final class Bridge {
         outCounts[1] = bestSp;
         outCounts[2] = bestHair;
         return true;
-    }
-
-    /**
-     * 按整卡宽度百分比（posBp / 10000，默认 5000 = 50.00% 整卡绝对正中）计算展开卡片头部文字位置。
-     */
-    private static String positionCardLine(String raw, boolean isTitle, float rightReservedDp,
-                                           int posBp, int maxChars) {
-        if (raw == null || raw.isEmpty()) return "";
-        Context ctx = appCtx;
-        if (ctx == null) return trim(raw, maxChars);
-        try {
-            DisplayMetrics dm = resolveLiveMetrics(ctx);
-            if (dm == null) return trim(raw, maxChars);
-            float density = dm.density;
-            int baseWidth = Math.min(dm.widthPixels, dm.heightPixels);
-            if (baseWidth <= 0 || density <= 0f) {
-                return trim(raw, maxChars);
-            }
-
-            float targetPx = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP,
-                    isTitle ? CARD_TITLE_SP : CARD_SUBTITLE_SP,
-                    dm);
-            Paint paint = isTitle ? getTitlePaint() : getSubPaint();
-            float figW;
-            float spW;
-            float hairW;
-            if (isTitle) {
-                if (Math.abs(targetPx - cachedTitlePxSize) > 0.01f) {
-                    paint.setTextSize(targetPx);
-                    cachedTitleFigW = paint.measureText("\u2007");
-                    cachedTitleSpW = paint.measureText(" ");
-                    cachedTitleHairW = paint.measureText("\u200A");
-                    cachedTitlePxSize = targetPx;
-                }
-                figW = cachedTitleFigW;
-                spW = cachedTitleSpW;
-                hairW = cachedTitleHairW;
-            } else {
-                if (Math.abs(targetPx - cachedSubPxSize) > 0.01f) {
-                    paint.setTextSize(targetPx);
-                    cachedSubFigW = paint.measureText("\u2007");
-                    cachedSubSpW = paint.measureText(" ");
-                    cachedSubHairW = paint.measureText("\u200A");
-                    cachedSubPxSize = targetPx;
-                }
-                figW = cachedSubFigW;
-                spW = cachedSubSpW;
-                hairW = cachedSubHairW;
-            }
-
-            float cardLeftX = CARD_OUTER_MARGIN_DP * density;
-            float cardWidthPx = Math.max(1f, baseWidth - 2f * cardLeftX);
-            float ratio = clampPosBp(posBp) / 10000f;
-            float targetCenterX = cardLeftX + cardWidthPx * ratio;
-
-            float textStartX = CARD_TEXT_START_DP * density;
-            float textEndX = baseWidth - rightReservedDp * density;
-
-            float textWidth = paint.measureText(raw);
-            float desiredStartX = targetCenterX - (textWidth * 0.5f);
-            float maxStartX = (textEndX - 2f * density) - textWidth;
-            if (desiredStartX > maxStartX) {
-                desiredStartX = maxStartX;
-            }
-            float padPx = desiredStartX - textStartX;
-            int totalBudget = Math.max(0, maxChars - raw.length() - 1);
-            if (!solveOptimalSpaces(padPx, figW, spW, hairW, totalBudget, SPACE_COUNTS_BUF)) {
-                return trim(raw, maxChars);
-            }
-
-            int nFig = SPACE_COUNTS_BUF[0];
-            int nSp = SPACE_COUNTS_BUF[1];
-            int nHair = SPACE_COUNTS_BUF[2];
-
-            StringBuilder sb = new StringBuilder(1 + nFig + nSp + nHair + raw.length());
-            sb.append('\u200B');
-            for (int i = 0; i < nFig; i++) sb.append('\u2007');
-            for (int i = 0; i < nSp; i++) sb.append(' ');
-            for (int i = 0; i < nHair; i++) sb.append('\u200A');
-            sb.append(raw);
-            return trim(sb.toString(), maxChars);
-        } catch (Throwable t) {
-            return trim(raw, maxChars);
-        }
     }
 
     /**
@@ -1153,7 +1072,7 @@ final class Bridge {
         return out;
     }
 
-    /** 四格并排时将网速精简为不超过 5 字符的紧凑格式（如 4.6KB、37KB、1.3MB），避免出现省略号。 */
+    /** 四格仪表盘网速格式化（适配星河岛 v8 智能列宽）：保留至多一位小数（如 24.6KB、3.8MB、214B），兼顾精度与清爽排版。 */
     static String compactTileRate(String raw) {
         if (raw == null || raw.isEmpty()) return "0B";
         int split = 0;
@@ -1166,21 +1085,26 @@ final class Bridge {
             }
         }
         if (split == 0 || split >= raw.length()) {
-            return trim(raw, 6);
+            return trim(raw, 8);
         }
         String numPart = raw.substring(0, split);
         String unitPart = raw.substring(split);
         try {
             double val = Double.parseDouble(numPart);
-            if (val >= 10.0) {
+            if ("B".equalsIgnoreCase(unitPart) || val >= 1000.0) {
                 return Math.round(val) + unitPart;
             }
-            if (numPart.length() > 3) {
-                return String.format(Locale.US, "%.1f", val) + unitPart;
+            int dotIdx = numPart.indexOf('.');
+            if (dotIdx < 0) {
+                return numPart + unitPart;
             }
-            return numPart + unitPart;
+            int decLen = numPart.length() - dotIdx - 1;
+            if (decLen <= 1) {
+                return numPart + unitPart;
+            }
+            return String.format(Locale.US, "%.1f", val) + unitPart;
         } catch (Throwable t) {
-            return trim(raw, 6);
+            return trim(raw, 8);
         }
     }
 
@@ -1250,8 +1174,6 @@ final class Bridge {
                     } else if (Intent.ACTION_CONFIGURATION_CHANGED.equals(action)) {
                         work().execute(() -> {
                             cachedCapPxSize = -1f;
-                            cachedTitlePxSize = -1f;
-                            cachedSubPxSize = -1f;
                             pushedSignature = null;
                             lastPushElapsed = 0L;
                             if (proxyRunning && screenInteractive) {
@@ -1409,7 +1331,7 @@ final class Bridge {
                         if (a != null && a.actionIntent != null) {
                             CharSequence label = a.title;
                             String s = label != null ? label.toString().trim() : "";
-                            actLabel = s.isEmpty() ? "暂停" : s;
+                            actLabel = s.isEmpty() ? "停止" : s;
                             actIntent = a.actionIntent;
                             break;
                         }
@@ -1457,17 +1379,43 @@ final class Bridge {
         onForeground(null, notificationTag, notificationId, n);
     }
 
+    /** 按通知动作真实语义生成收尾文案：动作含「暂停/Pause」时显示「已暂停」，其余统一如实显示「已停止」。 */
+    static String resolveOutroText(String actionLabel) {
+        if (actionLabel != null) {
+            String s = actionLabel.trim();
+            if (s.contains("暂停") || "pause".equalsIgnoreCase(s)) {
+                return "已暂停";
+            }
+        }
+        return "已停止";
+    }
+
+    /** 横屏纵向胶囊简短文字：按星河岛横屏规范控制在单侧「箭头 + 数字 + 单位」四行分组以内，不含水平平衡空格。 */
+    static String resolveLandscapeRateText(String mode, String upRaw, String downRaw) {
+        if ("up".equals(mode)) {
+            return "↑" + compactTileRate(upRaw);
+        }
+        if ("both".equals(mode)
+                && parseRateBytesPerSec(downRaw) <= 0L
+                && parseRateBytesPerSec(upRaw) > 0L) {
+            return "↑" + compactTileRate(upRaw);
+        }
+        return "↓" + compactTileRate(downRaw);
+    }
+
     static void onStopForeground(Object service, String what) {
         if (service != null && !isForegroundService(service)) {
             return;
         }
         final boolean wasRunning = proxyRunning;
+        final String outroText = resolveOutroText(lastActionLabel);
         proxyRunning = false;
         pendingSleepHold = false;
         proxyStartElapsed = 0L;
         lastText = "";
         lastNotificationTag = null;
         activeServiceRef = null;
+        lastPushResult = "";
         work().execute(() -> {
             try {
                 boolean shouldEnd = wasRunning || activityActive;
@@ -1476,11 +1424,11 @@ final class Bridge {
                 if (c != null && shouldEnd) {
                     IslandResult r;
                     try {
-                        r = c.end(CARD_ID, new Outro(true, "已暂停"));
+                        r = c.end(CARD_ID, new Outro(true, outroText));
                     } catch (Throwable fallback) {
                         r = c.end(CARD_ID);
                     }
-                    log("service " + what + " -> end(outro) " + r);
+                    log("service " + what + " -> end(" + outroText + ") " + r);
                 }
                 reportStatus(currentStateName(), "", false, false);
             } catch (Throwable e) {
@@ -1516,6 +1464,9 @@ final class Bridge {
             if (text != null) i.putExtra("text", text);
             i.putExtra("title", lastTitle);
             i.putExtra("running", running);
+            i.putExtra(IslandModule.KEY_BRIDGE_VER, IslandModule.VERSION_CODE);
+            i.putExtra(IslandModule.KEY_HOST_PROTO, verifiedHostProto);
+            i.putExtra(IslandModule.KEY_LAST_RESULT, lastPushResult);
             if (running) {
                 long nowElapsed = SystemClock.elapsedRealtime();
                 i.putExtra("uptime", formatUptime(nowElapsed));
@@ -1567,8 +1518,6 @@ final class Bridge {
             boolean satRing = satelliteRing;
             boolean isDashboard = "dashboard".equals(cStyle);
             boolean isMirror = "mirror".equals(cStyle);
-            boolean centerText = centerCardText;
-            int posBp = cardTextPosBp;
 
             splitSpeedInto(text, WORK_SPEED_BUF);
             String upRaw = WORK_SPEED_BUF[0].isEmpty() ? "0B" : WORK_SPEED_BUF[0];
@@ -1606,9 +1555,8 @@ final class Bridge {
             sb.setLength(0);
             sb.append(mode).append('|').append(cAlign).append('|').append(cStyle).append('|')
                     .append(dMetrics).append('|').append(dIcon).append('|').append(accent).append('|')
-                    .append(satRing).append('|').append(satStep).append('|').append(centerText).append('|')
-                    .append(posBp).append('|').append(metricsStamp).append('|').append(title).append('|')
-                    .append(notifTag == null ? "" : notifTag).append('|')
+                    .append(satRing).append('|').append(satStep).append('|').append(metricsStamp).append('|')
+                    .append(title).append('|').append(notifTag == null ? "" : notifTag).append('|')
                     .append(actionLabel == null ? "" : actionLabel).append('|');
             if (isDashboard || isMirror) {
                 sb.append(rawUptime).append('|').append(upTileVal).append('|').append(downTileVal)
@@ -1674,17 +1622,9 @@ final class Bridge {
                 }
                 builtCard = mc.build();
             } else if (isDashboard) {
-                String stopLabel = (actionLabel == null || actionLabel.isEmpty()) ? "暂停" : actionLabel;
-                float dashRightReserved = resolveCompactRightReservedDp(stopLabel);
-                String dashTitle = centerText
-                        ? positionCardLine(title, true, dashRightReserved, posBp, 128)
-                        : trim(title, 128);
-                String dashSub = centerText
-                        ? positionCardLine(rawUptime, false, dashRightReserved, posBp, 256)
-                        : rawUptime;
-
-                DetailsCard.Builder dc = new DetailsCard.Builder(dashTitle)
-                        .setSubtitle(dashSub);
+                String stopLabel = (actionLabel == null || actionLabel.isEmpty()) ? "停止" : actionLabel;
+                DetailsCard.Builder dc = new DetailsCard.Builder(trim(title, 128))
+                        .setSubtitle(trim(rawUptime, 256));
                 if (cardImg != null) {
                     dc.setImage(cardImg);
                 }
@@ -1706,33 +1646,26 @@ final class Bridge {
                         ButtonLayout.LoneAlign.CENTER));
                 builtCard = dc.build();
             } else {
-                boolean hasButton = (actionLabel != null);
-                float rightReserved = resolveCompactRightReservedDp(actionLabel);
-                String cardTitle = centerText
-                        ? positionCardLine(title, true, rightReserved, posBp, 128)
-                        : trim(title, 128);
-                String cardSub = centerText
-                        ? positionCardLine(rawSubtitle, false, rightReserved, posBp, 256)
-                        : trim(rawSubtitle, 256);
-
-                GenericCard.Builder gc = new GenericCard.Builder(cardTitle)
-                        .setSubtitle(cardSub);
+                GenericCard.Builder gc = new GenericCard.Builder(trim(title, 128))
+                        .setSubtitle(trim(rawSubtitle, 256));
                 if (cardImg != null) {
                     gc.setImage(cardImg);
                 }
-                if (hasButton) {
-                    gc.addButton(new TextButton(ACTION_BUTTON_ID, trim(actionLabel, 32), ButtonStyle.PRIMARY));
+                if (actionLabel != null) {
+                    String stopLabel = actionLabel.isEmpty() ? "停止" : actionLabel;
+                    gc.addButton(new TextButton(ACTION_BUTTON_ID, trim(stopLabel, 32), ButtonStyle.DESTRUCTIVE));
                 }
                 builtCard = gc.build();
             }
 
+            String landscapeRate = resolveLandscapeRateText(mode, upRaw, downRaw);
             IslandActivity.Builder builder =
                     new IslandActivity.Builder(CARD_ID, capsule, builtCard)
                             .setPriority(Priority.DEFAULT)
                             .setAlertOnStart(false)
                             .setAlertOnUpdate(false)
                             .setAccentColor(accentArgb)
-                            .setLandscapeText(trim(rawSubtitle, 32))
+                            .setLandscapeText(trim(landscapeRate, 32))
                             .setContentDescription("网速 " + rawSubtitle);
             if (screenInteractive && !sleepHold) {
                 builder.setStaleAt(System.currentTimeMillis() + STALE_TIMEOUT_MS);
@@ -1754,27 +1687,34 @@ final class Bridge {
             }
 
             IslandActivity activity = builder.build();
+            String prevRes = lastPushResult;
             IslandResult r = activityActive ? c.update(activity) : c.start(activity);
             if (r == IslandResult.OK || r.getAccepted()) {
                 if (sleepHold) {
                     pendingSleepHold = false;
                 }
+                lastPushResult = "";
                 activityActive = true;
                 pushedSignature = sig;
                 lastPushElapsed = now;
                 lastPushedMetricsStamp = metricsStamp;
                 lastPushedUptimeMin = (proxyStartElapsed > 0L && now > proxyStartElapsed)
                         ? ((now - proxyStartElapsed) / 60000L) : 0L;
+                if (!prevRes.isEmpty()) {
+                    reportStatus(currentStateName(), lastText, proxyRunning, false);
+                }
             } else if (r == IslandResult.RATE_LIMITED || r == IslandResult.BUSY) {
                 backoffUntilElapsed = now + 300L;
                 scheduleRateLimitRetry();
             } else if (r == IslandResult.NO_PERMISSION
                     || r == IslandResult.SOURCE_DISABLED
                     || r == IslandResult.KIND_DISABLED) {
+                lastPushResult = r.name();
                 pendingSleepHold = false;
                 resetPushedState();
                 suppressed = true;
                 log("suppressed after " + r);
+                reportStatus(currentStateName(), lastText, proxyRunning, false);
             } else if (r == IslandResult.NOT_CONNECTED) {
                 if (sleepHold) {
                     pendingSleepHold = false;
@@ -1784,10 +1724,12 @@ final class Bridge {
                     maybeAutoReconnect(now, false);
                 }
             } else {
+                lastPushResult = r != null ? r.name() : "INVALID";
                 if (sleepHold) {
                     pendingSleepHold = false;
                 }
                 resetPushedState();
+                reportStatus(currentStateName(), lastText, proxyRunning, false);
             }
         } catch (Throwable e) {
             log("publish err: " + e);
@@ -1921,16 +1863,41 @@ final class Bridge {
         public void onStateChanged(final IslandClient.State state) {
             log("state -> " + state);
             work().execute(() -> {
+                if (state == IslandClient.State.WAITING || state == IslandClient.State.NOT_INSTALLED) {
+                    lastPushResult = "";
+                    resetPushedState();
+                }
                 reportStatus(state == null ? null : state.name(), proxyRunning ? lastText : "", proxyRunning, false);
                 if (state == IslandClient.State.READY) {
                     suppressed = false;
                     backoffUntilElapsed = 0L;
                     resetPushedState();
-                    if (proxyRunning && (screenInteractive || pendingSleepHold)) {
-                        publishNow();
+                    IslandClient c = client;
+                    boolean stillOnIsland = false;
+                    if (c != null) {
+                        try {
+                            List<String> mine = c.listMine();
+                            stillOnIsland = (mine != null && mine.contains(CARD_ID));
+                        } catch (Throwable t) {
+                            log("listMine err: " + t);
+                        }
                     }
-                } else if (state == IslandClient.State.WAITING || state == IslandClient.State.NOT_INSTALLED) {
-                    resetPushedState();
+                    if (proxyRunning) {
+                        activityActive = stillOnIsland;
+                        if (screenInteractive || pendingSleepHold || !stillOnIsland) {
+                            if (!screenInteractive && !pendingSleepHold) {
+                                // 息屏期间星流重连导致内容丢失：静默补推一帧无过时时间的保活态后继续休眠
+                                pendingSleepHold = true;
+                            }
+                            publishNow();
+                        }
+                    } else if (stillOnIsland && c != null) {
+                        try {
+                            IslandResult er = c.end(CARD_ID);
+                            log("ready cleanup residual card -> " + er);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
             });
         }
@@ -1945,10 +1912,9 @@ final class Bridge {
 
         @Override
         public void onDismissed(final String activityId) {
-            log("onDismissed " + activityId);
-            if (CARD_ID.equals(activityId)) {
-                work().execute(Bridge::resetPushedState);
-            }
+            // 星河岛 v8 规范：沿主岛长边滑隐收起后内容仍在岛上保留（并未结束），
+            // 保留 activityActive 与 pushedSignature 可维持静止期节流，并确保息屏前正常发送清除 setStaleAt 的保活帧。
+            log("onDismissed (retained on island) " + activityId);
         }
 
         @Override

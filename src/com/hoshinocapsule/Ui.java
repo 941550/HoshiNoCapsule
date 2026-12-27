@@ -49,13 +49,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Locale;
 
-/**
- * 极光棱镜（Aurora Prism）原生液态玻璃界面引擎、触感微震、液态开关、悬浮弹出菜单与组件库（v44）：
- * - 动态三色呼吸极光底幕（LiquidAmbientView，仅窗口可见时绘制，后台/息屏 0% 开销）
- * - 138° 三段棱镜渐变填充 + 左上极光径向折射辉光 + 菲涅尔高光渐变描边（PrismGlassDrawable）
- * - 原地无缝切换外观（状态栏深浅图标即时翻转 + 首帧绘制前精确锁定原滚动位置，零跳顶零闪屏）
- * - Android 12+ 弹窗硬件级窗口高斯背景模糊渐进增强
- */
+/** 界面主题配色、通用组件、配置持久化与跨进程快照。 */
 final class Ui {
     static final String[] ACCENT_KEYS = {"blue", "violet", "cyan", "pink"};
     static final String[] ACCENT_NAMES = {"星河蓝（默认）", "星云紫", "极光青", "樱花粉"};
@@ -100,54 +94,49 @@ final class Ui {
             "应用图标"
     };
     static final String[] DASH_ICON_SERIES = {
-            "重工珐琅", "重工珐琅", "重工珐琅", "重工珐琅", "重工珐琅",
-            "经典极光", "经典极光", "经典极光", "经典二次元", "经典二次元",
-            "宿主原生"
+            "珐琅", "珐琅", "珐琅", "珐琅", "珐琅",
+            "矢量", "矢量", "矢量", "二次元", "二次元",
+            "原生"
     };
     static final String[] DASH_ICON_DESCS = {
-            "星宿金环流云瑞鹤",
-            "九尾金焰环抱星璇",
-            "青玉瑞龙踏浪戏星",
-            "紫晶彩绘燕尾星冠",
-            "孔雀翠翎鎏金星钻",
-            "星环与发光四芒星",
-            "猫耳剪影微星徽章",
-            "三叶旋涡星核脉冲",
-            "祭典灵狐笑颜假面",
-            "呆毛星冠软萌团子",
-            "FlClash 原生图标"
+            "白鹤与流云金环",
+            "九尾狐与星环",
+            "青龙与海浪纹",
+            "紫蝶与星饰",
+            "金鸾与翠羽",
+            "倾斜星环与四芒星",
+            "猫耳笑脸圆章",
+            "三叶旋涡圆章",
+            "狐狸面具圆章",
+            "呆毛团子圆章",
+            "FlClash 桌面图标"
     };
     static final String[] DASH_ICON_CRAFTS = {
-            "重工掐丝珐琅 · 异形镂空微雕",
-            "重工掐丝珐琅 · 异形镂空微雕",
-            "重工掐丝珐琅 · 异形镂空微雕",
-            "重工掐丝珐琅 · 异形镂空微雕",
-            "重工掐丝珐琅 · 异形镂空微雕",
-            "磨砂极光玻璃 · 随主题色动态换肤",
-            "磨砂极光玻璃 · 随主题色动态换肤",
-            "磨砂极光玻璃 · 随主题色动态换肤",
-            "二次元极光圆章 · 随主题色动态换肤",
-            "二次元极光圆章 · 随主题色动态换肤",
-            "宿主原生图标 · 抗锯齿圆章"
+            "透明异形边缘 · 固定配色",
+            "透明异形边缘 · 固定配色",
+            "透明异形边缘 · 固定配色",
+            "透明异形边缘 · 固定配色",
+            "透明异形边缘 · 固定配色",
+            "圆形底 · 随主题色变化",
+            "圆形底 · 随主题色变化",
+            "圆形底 · 随主题色变化",
+            "圆形底 · 随主题色变化",
+            "圆形底 · 随主题色变化",
+            "FlClash 应用图标"
     };
     static final String[] DASH_ICON_LORES = {
-            "鎏金掐丝勾勒展翼瑞鹤与星宿金环，幽蓝流云填彩，寓意扶摇万里、星途畅达。",
-            "赤金掐丝细雕九尾灵狐环抱曜石星璇，暖珀流火点染尾尖，灵动轻盈而流光溢彩。",
-            "青玉碧髓珐琅铺陈盘桓瑞龙，金丝精雕鳞爪踏浪戏星，沉稳威严且气韵生动。",
-            "紫晶幻彩透明珐琅晕染燕尾双翼，细金丝勾出翅脉与星冠，通透如琉璃凝光。",
-            "孔雀翠翎与鎏金尾羽交织成环，金丝嵌星钻点亮羽冠，华美绚烂如流火凌空。",
-            "经典初代极光玻璃圆章：26° 倾角流光星环伴随卫星光点，中央四芒星核随 4 套主题色实时折射变色。",
-            "人气灵猫极光圆章：圆润猫耳剪影配弯弯笑眼与额间四芒星印记，随主题色切换星河蓝、紫、青、粉。",
-            "三旋臂流光羽翼围绕高光星珠旋转，在小尺寸状态栏主副胶囊中拥有极高的几何辨识度。",
-            "夏日祭典尖耳灵狐假面：额间星焰纹、弯月笑眼与俏皮狐须随当前所选主题强调色同步点亮。",
-            "软萌 Q 弹团子造型：头顶翘起白色呆毛与悬浮四芒星冠，脸颊红晕与猫嘴随主题色彩灵动呼应。",
-            "直接提取本机已安装的 FlClash 原生桌面图标并裁切为抗锯齿圆章，保持极简原厂辨识度。"
+            "展翼白鹤搭配金环与蓝底流云，透明异形边缘，不随主题色变化。",
+            "九尾狐环绕深色星核，金红配色，透明异形边缘，不随主题色变化。",
+            "青色盘龙与金边海浪纹样，透明异形边缘，不随主题色变化。",
+            "紫蓝渐变燕尾蝶造型，透明异形边缘，不随主题色变化。",
+            "翠羽金尾飞鸟造型，透明异形边缘，不随主题色变化。",
+            "倾斜星环与四芒星圆章，颜色随所选主题色改变。",
+            "猫耳剪影圆章，颜色随所选主题色改变。",
+            "三叶旋涡圆章，小尺寸状态栏胶囊下依然清晰，颜色随所选主题色改变。",
+            "狐狸面具圆章，眉心与眼纹随所选主题色改变。",
+            "呆毛团子圆章，头顶星饰与腮红随所选主题色改变。",
+            "读取本机已安装的 FlClash 桌面图标；胶囊使用原生应用图标，展开卡片裁切为圆形显示。"
     };
-
-    /** 展开卡片文字水平位置（万分比基点：0 = 0.00%，5000 = 50.00% 整卡正中，10000 = 100.00%）。 */
-    static final int MIN_CARD_TEXT_POS_BP = 0;
-    static final int MAX_CARD_TEXT_POS_BP = 10000;
-    static final int DEFAULT_CARD_TEXT_POS_BP = 5000;
 
     // 极光棱镜（Preset 3）底层三团呼吸光球色盘（浅色 / 深色 × 4 主题色）
     private static final int[][] ORBS_LIGHT = {
@@ -422,19 +411,6 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
-    static boolean isCenterCardText(Context c) {
-        return c.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getBoolean("center_card_text", true);
-    }
-
-    static void setCenterCardText(Context c, boolean center) {
-        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("center_card_text", center)
-                .apply();
-        broadcastIslandConfig(c);
-    }
-
 
 
     /**
@@ -459,40 +435,6 @@ final class Ui {
         return noneActive;
     }
 
-    static int clampCardTextPosBp(int bp) {
-        if (bp < MIN_CARD_TEXT_POS_BP) return MIN_CARD_TEXT_POS_BP;
-        if (bp > MAX_CARD_TEXT_POS_BP) return MAX_CARD_TEXT_POS_BP;
-        return bp;
-    }
-
-    static int getCardTextPosBp(Context c) {
-        int bp = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getInt("card_text_pos_bp", DEFAULT_CARD_TEXT_POS_BP);
-        return clampCardTextPosBp(bp);
-    }
-
-    static void setCardTextPosBp(Context c, int bp, boolean broadcast) {
-        int clean = clampCardTextPosBp(bp);
-        SharedPreferences.Editor ed = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .edit()
-                .putInt("card_text_pos_bp", clean);
-        if (!broadcast) {
-            ed.putLong("config_ts", System.currentTimeMillis());
-        }
-        ed.apply();
-        if (broadcast) {
-            broadcastIslandConfig(c);
-        }
-    }
-
-    static void setCardTextPosBp(Context c, int bp) {
-        setCardTextPosBp(c, bp, true);
-    }
-
-    static String formatCardTextPos(int bp) {
-        return String.format(Locale.US, "%.2f%%", clampCardTextPosBp(bp) / 100.0);
-    }
-
     static long getConfigTimestamp(Context c) {
         return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getLong("config_ts", 0L);
     }
@@ -505,7 +447,7 @@ final class Ui {
         if (c == null) return 0;
         long now = SystemClock.elapsedRealtime();
         int cached = cachedLocalHostProto;
-        if (cached >= 0 && (now - lastLocalHostProtoElapsed) < 10000L) {
+        if (cached > 0 && (now - lastLocalHostProtoElapsed) < 10000L) {
             return cached;
         }
         int resolved = 0;
@@ -517,8 +459,15 @@ final class Ui {
             }
         } catch (Throwable ignored) {
         }
-        cachedLocalHostProto = resolved;
-        lastLocalHostProtoElapsed = now;
+        if (resolved <= 0 && LiveSnapshot.sysuiHostProto > 0) {
+            resolved = LiveSnapshot.sysuiHostProto;
+        }
+        if (resolved > 0) {
+            cachedLocalHostProto = resolved;
+            lastLocalHostProtoElapsed = now;
+        } else {
+            cachedLocalHostProto = -1;
+        }
         return resolved;
     }
 
@@ -534,8 +483,6 @@ final class Ui {
         i.putExtra("dashboard_icon", getDashboardIcon(c));
         i.putExtra("accent_key", getAccent(c));
         i.putExtra("satellite_ring", isSatelliteRingEnabled(c));
-        i.putExtra("center_card_text", isCenterCardText(c));
-        i.putExtra("card_text_pos_bp", getCardTextPosBp(c));
     }
 
     static void broadcastIslandConfig(Context c) {
@@ -668,9 +615,14 @@ final class Ui {
     static final class LiveSnapshot {
         static volatile boolean hasSysUi = false;
         static volatile int sysuiState = -1;
+        static volatile int sysuiHostProto = 0;
+        static volatile String sysuiHostVer = null;
+        static volatile int bridgeVer = 0;
+        static volatile int bridgeHostProto = 0;
         static volatile boolean hasFlClash = false;
         static volatile boolean running = false;
         static volatile String islandState = null;
+        static volatile String lastResult = "";
         static volatile String title = "";
         static volatile String text = "";
         static volatile String uptime = "";
@@ -687,13 +639,18 @@ final class Ui {
         static void clear() {
             hasSysUi = false;
             sysuiState = -1;
+            sysuiHostProto = 0;
+            sysuiHostVer = null;
             clearFlClash();
         }
 
         static void clearFlClash() {
             hasFlClash = false;
+            bridgeVer = 0;
+            bridgeHostProto = 0;
             running = false;
             islandState = null;
+            lastResult = "";
             title = "";
             text = "";
             uptime = "";
@@ -710,15 +667,32 @@ final class Ui {
                     sysuiState = s;
                     hasSysUi = true;
                 }
+                if (intent.hasExtra(IslandModule.KEY_HOST_PROTO)) {
+                    sysuiHostProto = Math.max(0, intent.getIntExtra(IslandModule.KEY_HOST_PROTO, 0));
+                }
+                String hv = intent.getStringExtra(IslandModule.KEY_HOST_VER);
+                if (hv != null && !hv.trim().isEmpty()) {
+                    sysuiHostVer = hv.trim();
+                }
             }
             if (!intent.hasExtra("running")
                     && intent.getStringExtra("state") == null
                     && intent.getStringExtra("text") == null) {
                 return; // 仅来自 SystemUI 的状态回执已记录 sysuiState
             }
+            if (intent.hasExtra(IslandModule.KEY_BRIDGE_VER)) {
+                bridgeVer = intent.getIntExtra(IslandModule.KEY_BRIDGE_VER, 0);
+            }
+            if (intent.hasExtra(IslandModule.KEY_HOST_PROTO)) {
+                bridgeHostProto = Math.max(0, intent.getIntExtra(IslandModule.KEY_HOST_PROTO, 0));
+            }
             String st = intent.getStringExtra("state");
             if (st != null && !st.trim().isEmpty()) {
                 islandState = st.trim();
+            }
+            if (intent.hasExtra(IslandModule.KEY_LAST_RESULT)) {
+                String lr = intent.getStringExtra(IslandModule.KEY_LAST_RESULT);
+                lastResult = (lr == null) ? "" : lr.trim();
             }
             String rawText = intent.getStringExtra("text");
             boolean isRun = intent.hasExtra("running")
@@ -1771,14 +1745,14 @@ final class Ui {
         }
 
         if (isSelected) {
-            TextView closeBtn = dialogPillButton(act, "当前使用中 · 关闭", 1, v -> dialog.dismiss());
+            TextView closeBtn = dialogPillButton(act, "正在使用", 1, v -> dialog.dismiss());
             box.addView(closeBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 18), 0));
         } else {
             LinearLayout btnRow = new LinearLayout(act);
             btnRow.setOrientation(LinearLayout.HORIZONTAL);
             TextView closeBtn = dialogPillButton(act, "关闭", 0, v -> dialog.dismiss());
-            TextView applyBtn = dialogPillButton(act, "设为当前徽章", 2, v -> {
+            TextView applyBtn = dialogPillButton(act, "使用此图标", 2, v -> {
                 dialog.dismiss();
                 if (onApply != null) onApply.run();
             });
@@ -1804,6 +1778,24 @@ final class Ui {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** 规范化星流宿主版本号展示（将 "AstraFlow v2.3.1.4" 清洗为 "v2.3.1.4"，消除重复 "v" 前缀）。 */
+    static String formatHostVersionBadge(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty()) return null;
+        if (s.regionMatches(true, 0, "AstraFlow", 0, 9)) {
+            s = s.substring(9).trim();
+            while (s.startsWith("-") || s.startsWith("_")) {
+                s = s.substring(1).trim();
+            }
+        }
+        if (s.isEmpty()) return raw.trim();
+        if (s.startsWith("v") || s.startsWith("V")) {
+            return "v" + s.substring(1).trim();
+        }
+        return "v" + s;
     }
 
     static LinearLayout.LayoutParams half(Context c, boolean rightGap) {

@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import io.github.libxposed.api.XposedInterface;
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 系统界面进程：
  * 1. 仅为 FlClash 无损放行星河岛投送权限；
  * 2. 在独立透明后台任务中静默代发暂停/停止动作；
- * 3. 常驻缓存最新星河岛外观配置（含胶囊右侧对齐、双栏大字卡及文字左右百分比位置），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
+ * 3. 常驻缓存最新星河岛外观配置（含胶囊右侧对齐、副岛负载环与展开卡片样式），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
  */
 final class SysUiHook {
     private static final String FLCLASH_STOP_ACTION = "com.follow.clash.action.STOP";
@@ -34,10 +35,6 @@ final class SysUiHook {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_SATELLITE_RING = "satellite_ring";
-    private static final String KEY_CENTER_CARD_TEXT = "center_card_text";
-    private static final String KEY_CARD_TEXT_POS_BP = "card_text_pos_bp";
-
-    private static final int DEFAULT_POS_BP = 5000;
 
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean RECEIVER_REGISTERED = new AtomicBoolean(false);
@@ -52,16 +49,8 @@ final class SysUiHook {
     private static volatile String cachedDashIcon = "crane";
     private static volatile String cachedAccent = "blue";
     private static volatile boolean cachedSatelliteRing = true;
-    private static volatile boolean cachedCenterText = true;
-    private static volatile int cachedCardTextPosBp = DEFAULT_POS_BP;
 
     private SysUiHook() {}
-
-    private static int clampPosBp(int bp) {
-        if (bp < 0) return 0;
-        if (bp > 10000) return 10000;
-        return bp;
-    }
 
     static void install(final XposedModule module, ClassLoader classLoader) {
         if (!INSTALLED.compareAndSet(false, true)) {
@@ -160,8 +149,6 @@ final class SysUiHook {
             cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "crane");
             cachedAccent = sp.getString(KEY_ACCENT, "blue");
             cachedSatelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
-            cachedCenterText = sp.getBoolean(KEY_CENTER_CARD_TEXT, true);
-            cachedCardTextPosBp = clampPosBp(sp.getInt(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));
             hasCachedConfig = true;
         } catch (Throwable ignored) {
         }
@@ -195,12 +182,6 @@ final class SysUiHook {
         if (intent.hasExtra(KEY_SATELLITE_RING)) {
             cachedSatelliteRing = intent.getBooleanExtra(KEY_SATELLITE_RING, true);
         }
-        if (intent.hasExtra(KEY_CENTER_CARD_TEXT)) {
-            cachedCenterText = intent.getBooleanExtra(KEY_CENTER_CARD_TEXT, true);
-        }
-        if (intent.hasExtra(KEY_CARD_TEXT_POS_BP)) {
-            cachedCardTextPosBp = clampPosBp(intent.getIntExtra(KEY_CARD_TEXT_POS_BP, DEFAULT_POS_BP));
-        }
         hasCachedConfig = true;
         try {
             SharedPreferences sp = relayPrefs(ctx);
@@ -214,8 +195,6 @@ final class SysUiHook {
                         .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
                         .putString(KEY_ACCENT, cachedAccent)
                         .putBoolean(KEY_SATELLITE_RING, cachedSatelliteRing)
-                        .putBoolean(KEY_CENTER_CARD_TEXT, cachedCenterText)
-                        .putInt(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp)
                         .apply();
             }
         } catch (Throwable ignored) {
@@ -223,27 +202,42 @@ final class SysUiHook {
     }
 
     private static volatile int cachedHostProto = -1;
+    private static volatile String cachedHostVersion = null;
     private static volatile long lastHostProtoElapsed = 0L;
 
-    /** 由具备系统包可见性的 SystemUI 核验本机星流宿主的 HOST_PROTOCOL 协议号（带 10 秒缓存）。 */
+    private static void invalidateHostCache() {
+        cachedHostProto = -1;
+        lastHostProtoElapsed = 0L;
+    }
+
+    /** 由具备系统包可见性的 SystemUI 核验本机星流宿主的 HOST_PROTOCOL 协议号（仅在 >0 时缓存 10 秒，避免覆盖安装瞬间缓存 0）。 */
     private static int resolveRealHostProto(Context ctx) {
         if (ctx == null) return 0;
         long now = SystemClock.elapsedRealtime();
         int cached = cachedHostProto;
-        if (cached >= 0 && (now - lastHostProtoElapsed) < 10000L) {
+        if (cached > 0 && (now - lastHostProtoElapsed) < 10000L) {
             return cached;
         }
         int resolved = 0;
+        String verName = null;
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(
                     IslandModule.ASTRAFLOW, PackageManager.GET_META_DATA);
-            if (pi != null && pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
-                resolved = Math.max(0, pi.applicationInfo.metaData.getInt(IslandModule.META_HOST_PROTOCOL, 0));
+            if (pi != null) {
+                verName = pi.versionName;
+                if (pi.applicationInfo != null && pi.applicationInfo.metaData != null) {
+                    resolved = Math.max(0, pi.applicationInfo.metaData.getInt(IslandModule.META_HOST_PROTOCOL, 0));
+                }
             }
         } catch (Throwable ignored) {
         }
-        cachedHostProto = resolved;
-        lastHostProtoElapsed = now;
+        cachedHostVersion = verName;
+        if (resolved > 0) {
+            cachedHostProto = resolved;
+            lastHostProtoElapsed = now;
+        } else {
+            cachedHostProto = -1;
+        }
         return resolved;
     }
 
@@ -263,8 +257,6 @@ final class SysUiHook {
                 cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
                 cfg.putExtra(KEY_ACCENT, cachedAccent);
                 cfg.putExtra(KEY_SATELLITE_RING, cachedSatelliteRing);
-                cfg.putExtra(KEY_CENTER_CARD_TEXT, cachedCenterText);
-                cfg.putExtra(KEY_CARD_TEXT_POS_BP, cachedCardTextPosBp);
             }
             IpcAuth.attachCallerToken(ctx, cfg);
             ctx.sendBroadcast(cfg);
@@ -304,6 +296,7 @@ final class SysUiHook {
                                 return;
                             }
                             updateRelayCacheFromIntent(ctx, intent);
+                            pushCachedConfigToFlClash(ctx, module);
                         } else if (IslandModule.ACTION_SYNC_REQ.equals(action)) {
                             if (!IpcAuth.verifyCaller(this, verifyCtx, intent, IslandModule.FLCLASH)) {
                                 return;
@@ -314,9 +307,15 @@ final class SysUiHook {
                                 return;
                             }
                             updateRelayCacheFromIntent(ctx, intent);
+                            int hostProto = resolveRealHostProto(ctx);
+                            pushCachedConfigToFlClash(ctx, module);
                             Intent out = new Intent(IslandModule.ACTION_STATUS);
                             out.setPackage(IslandModule.PACKAGE);
                             out.putExtra("sysui", 1);
+                            out.putExtra(IslandModule.KEY_HOST_PROTO, hostProto);
+                            if (cachedHostVersion != null) {
+                                out.putExtra(IslandModule.KEY_HOST_VER, cachedHostVersion);
+                            }
                             IpcAuth.attachCallerToken(ctx, out);
                             ctx.sendBroadcast(out);
                         }
@@ -335,6 +334,30 @@ final class SysUiHook {
             } else {
                 ctx.registerReceiver(receiver, filter);
             }
+            // 监听星流宿主覆盖安装/更新事件，SystemUI 进程第一时间刷新协议号并主动唤醒运行中的 FlClash 重连
+            BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    Uri data = intent.getData();
+                    String pkg = data != null ? data.getSchemeSpecificPart() : null;
+                    if (IslandModule.ASTRAFLOW.equals(pkg)) {
+                        invalidateHostCache();
+                        pushCachedConfigToFlClash(ctx, module);
+                    }
+                }
+            };
+            IntentFilter pkgFilter = new IntentFilter();
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+            pkgFilter.addDataScheme("package");
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(pkgReceiver, pkgFilter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                ctx.registerReceiver(pkgReceiver, pkgFilter);
+            }
+            // SystemUI 重启就绪时主动向可能已在后台运行的 FlClash 推送一次宿主协议号与配置
+            pushCachedConfigToFlClash(ctx, module);
             module.log(4, IslandModule.TAG, "sysui status & config relay receiver registered");
         } catch (Throwable t) {
             RECEIVER_REGISTERED.set(false);
