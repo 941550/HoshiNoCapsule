@@ -32,6 +32,7 @@ import com.astraisland.sdk.ButtonStyle;
 import com.astraisland.sdk.Capsule;
 import com.astraisland.sdk.CapsuleTrailing;
 import com.astraisland.sdk.DetailsCard;
+import com.astraisland.sdk.DismissPolicy;
 import com.astraisland.sdk.EndReason;
 import com.astraisland.sdk.GenericCard;
 import com.astraisland.sdk.IslandActivity;
@@ -40,6 +41,7 @@ import com.astraisland.sdk.IslandCard;
 import com.astraisland.sdk.IslandClient;
 import com.astraisland.sdk.IslandImage;
 import com.astraisland.sdk.IslandResult;
+import com.astraisland.sdk.LockScreenVisibility;
 import com.astraisland.sdk.MirrorCard;
 import com.astraisland.sdk.MirrorSide;
 import com.astraisland.sdk.Outro;
@@ -66,7 +68,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - 顶部状态栏胶囊真像素测量挖孔左右平衡 + 高速流量（>= 1.0 MB/s）主题强调色动态点亮；
  * - 顶部胶囊与展开大卡片（紧凑单行 & 详情仪表盘）默认同步换肤与主题色联动，卡片文字遵循星河岛原生左对齐规范；
  * - 横屏纵向胶囊采用单侧精简速率（四行分组以内），停止操作统一采用 DESTRUCTIVE 语义与「已停止」Outro 收尾；
- * - 亮屏动态 setStaleAt 超时防杀后台幽灵胶囊，息屏前自动解除超时并进入零唤醒深度休眠；
+ * - 亮屏配合 setStaleAt 与 DismissPolicy.afterMillis 自动回收被强杀残留胶囊，息屏前自动解除超时并休眠；
  * - 冷启动自动向常驻 SystemUI 拉取最新配置缓存，并在 onForeground 入口做零分配短路去重。
  */
 final class Bridge {
@@ -83,6 +85,7 @@ final class Bridge {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_SATELLITE_RING = "satellite_ring";
+    private static final String KEY_LOCK_VISIBILITY = "lock_visibility";
 
     /** 副岛小圆球实时网速负载环（方案 A）：16 KB/s 起亮环，10 MB/s 满环，按 5%（1/20）步进防抖。 */
     private static final long SAT_IDLE_THRESHOLD_BPS = 16L * 1024L;
@@ -90,8 +93,9 @@ final class Bridge {
     private static final double SAT_MAX_LOG = Math.log(10.0 * 1024.0 * 1024.0);
 
     private static final long UI_LEASE_MS = 8000L;
-    /** 亮屏期间卡片过时保护窗口（进程被强杀后星流宿主自动回收残留胶囊）。 */
+    /** 亮屏期间卡片过时提示窗口（30 秒未更新标记信息过时）与残留自动回收窗口（45 秒未续期自动下岛）。 */
     private static final long STALE_TIMEOUT_MS = 30000L;
+    private static final long DISMISS_TIMEOUT_MS = 45000L;
     /** 网速静止时的亮屏保活续期周期（其余每秒通知回调在入口直接短路）。 */
     private static final long IDLE_HEARTBEAT_MS = 15000L;
     /** 含 CPU/内存仪表盘在网速静止时的低频采样与保活周期。 */
@@ -177,10 +181,13 @@ final class Bridge {
     private static volatile String accentKey = "blue";
     /** 退居副岛小圆球时是否按实时流量显示外圈负载进度环（方案 A：闲置自动隐环，默认 true）。 */
     private static volatile boolean satelliteRing = true;
+    /** 锁屏显示策略："public"（完整显示，默认）、"title_only"（仅显示标题）、"hidden"（锁屏隐藏）。 */
+    private static volatile String lockVisibility = "public";
     /** 由 SystemUI 或模块主界面真实核验的本机星流宿主 HOST_PROTOCOL（>0 表示本机确已安装星流，用于兼容禁止读取应用列表与 HMA 隐藏）。 */
     private static volatile int verifiedHostProto = 0;
 
     private static volatile boolean proxyRunning = false;
+    private static volatile boolean foregroundDetached = false;
     private static volatile long proxyStartElapsed = 0L;
     private static volatile String lastTitle = "FlClash";
     private static volatile String lastText = "";
@@ -481,6 +488,7 @@ final class Bridge {
             dashboardIcon = normalizeDashIcon(sp.getString(KEY_DASHBOARD_ICON, "crane"));
             accentKey = normalizeAccent(sp.getString(KEY_ACCENT, "blue"));
             satelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
+            lockVisibility = normalizeLockVisibility(sp.getString(KEY_LOCK_VISIBILITY, "public"));
             verifiedHostProto = Math.max(0, sp.getInt(IslandModule.KEY_HOST_PROTO, 0));
         } catch (Throwable ignored) {
         }
@@ -524,6 +532,19 @@ final class Bridge {
             return raw;
         }
         return "blue";
+    }
+
+    private static String normalizeLockVisibility(String raw) {
+        if ("title_only".equals(raw) || "hidden".equals(raw)) {
+            return raw;
+        }
+        return "public";
+    }
+
+    private static LockScreenVisibility resolveLockScreenVisibility(String key) {
+        if ("hidden".equals(key)) return LockScreenVisibility.HIDDEN;
+        if ("title_only".equals(key)) return LockScreenVisibility.TITLE_ONLY;
+        return LockScreenVisibility.PUBLIC;
     }
 
     private static void invalidateAndPublish() {
@@ -668,6 +689,14 @@ final class Bridge {
                 changed = true;
             }
         }
+        if (intent.hasExtra(KEY_LOCK_VISIBILITY)) {
+            String clean = normalizeLockVisibility(intent.getStringExtra(KEY_LOCK_VISIBILITY));
+            if (!clean.equals(lockVisibility)) {
+                lockVisibility = clean;
+                if (ed != null) ed.putString(KEY_LOCK_VISIBILITY, clean);
+                changed = true;
+            }
+        }
         if (ed != null) {
             try {
                 ed.apply();
@@ -677,7 +706,7 @@ final class Bridge {
         if (changed) {
             log("config bundle applied mode=" + capsuleMode + " align=" + capsuleAlign + " style=" + cardStyle
                     + " metrics=" + dashboardMetrics + " icon=" + dashboardIcon
-                    + " accent=" + accentKey + " satRing=" + satelliteRing);
+                    + " accent=" + accentKey + " satRing=" + satelliteRing + " lockVis=" + lockVisibility);
             invalidateAndPublish();
         }
     }
@@ -1286,6 +1315,7 @@ final class Bridge {
         try {
             if (service != null) {
                 activeServiceRef = new WeakReference<>(service);
+                foregroundDetached = false;
             }
             Bundle extras = n.extras;
             if (extras == null) return;
@@ -1379,6 +1409,38 @@ final class Bridge {
         onForeground(null, notificationTag, notificationId, n);
     }
 
+    /** 记录前台服务调用了 STOP_FOREGROUND_DETACH（未立刻删除通知），供后续 NotificationManager.cancelAll 精确判定。 */
+    static void onForegroundDetached(Object service) {
+        if (isForegroundService(service)) {
+            foregroundDetached = true;
+        }
+    }
+
+    /** 兼容先解绑前台服务再通过 NotificationManager.cancel / cancelAll 移除通知的退场流程。 */
+    static void onNotificationCancelled(String notificationTag, int notificationId, boolean cancelAll) {
+        if (!proxyRunning || lastNotificationId <= 0) {
+            return;
+        }
+        if (cancelAll) {
+            WeakReference<Object> ref = activeServiceRef;
+            if (!foregroundDetached && ref != null && ref.get() != null) {
+                return;
+            }
+            onStopForeground(null, "nm_cancelAll");
+            return;
+        }
+        if (notificationId != lastNotificationId) {
+            return;
+        }
+        String cleanTag = sanitizeNotificationTag(notificationTag);
+        String prevTag = lastNotificationTag;
+        boolean sameTag = (cleanTag == null) ? (prevTag == null) : cleanTag.equals(prevTag);
+        if (!sameTag) {
+            return;
+        }
+        onStopForeground(null, "nm_cancel");
+    }
+
     /** 按通知动作真实语义生成收尾文案：动作含「暂停/Pause」时显示「已暂停」，其余统一如实显示「已停止」。 */
     static String resolveOutroText(String actionLabel) {
         if (actionLabel != null) {
@@ -1410,6 +1472,7 @@ final class Bridge {
         final boolean wasRunning = proxyRunning;
         final String outroText = resolveOutroText(lastActionLabel);
         proxyRunning = false;
+        foregroundDetached = false;
         pendingSleepHold = false;
         proxyStartElapsed = 0L;
         lastText = "";
@@ -1516,6 +1579,7 @@ final class Bridge {
             String dIcon = dashboardIcon;
             String accent = accentKey;
             boolean satRing = satelliteRing;
+            String lockVis = lockVisibility;
             boolean isDashboard = "dashboard".equals(cStyle);
             boolean isMirror = "mirror".equals(cStyle);
 
@@ -1555,7 +1619,7 @@ final class Bridge {
             sb.setLength(0);
             sb.append(mode).append('|').append(cAlign).append('|').append(cStyle).append('|')
                     .append(dMetrics).append('|').append(dIcon).append('|').append(accent).append('|')
-                    .append(satRing).append('|').append(satStep).append('|').append(metricsStamp).append('|')
+                    .append(satRing).append('|').append(lockVis).append('|').append(satStep).append('|').append(metricsStamp).append('|')
                     .append(title).append('|').append(notifTag == null ? "" : notifTag).append('|')
                     .append(actionLabel == null ? "" : actionLabel).append('|');
             if (isDashboard || isMirror) {
@@ -1664,11 +1728,15 @@ final class Bridge {
                             .setPriority(Priority.DEFAULT)
                             .setAlertOnStart(false)
                             .setAlertOnUpdate(false)
+                            .setLockScreenVisibility(resolveLockScreenVisibility(lockVis))
                             .setAccentColor(accentArgb)
                             .setLandscapeText(trim(landscapeRate, 32))
                             .setContentDescription("网速 " + rawSubtitle);
             if (screenInteractive && !sleepHold) {
-                builder.setStaleAt(System.currentTimeMillis() + STALE_TIMEOUT_MS);
+                builder.setStaleAt(System.currentTimeMillis() + STALE_TIMEOUT_MS)
+                        .setDismissPolicy(DismissPolicy.afterMillis(DISMISS_TIMEOUT_MS));
+            } else {
+                builder.setDismissPolicy(DismissPolicy.untilEnded());
             }
             int notifId = lastNotificationId;
             if (notifId > 0) {
@@ -1744,29 +1812,32 @@ final class Bridge {
             }
             lastStopClickElapsed = now;
             try {
-                boolean relayed = relayStopThroughSystemUi();
-                if (!relayed) {
-                    sendFallbackPendingIntent();
-                    return;
+                // 优先直接触发通知栏按钮自带的原生 PendingIntent，避免后台 startActivity 打断全屏游戏或视频焦点
+                if (trySendNativeStopPendingIntent()) {
+                    work().schedule(() -> {
+                        if (proxyRunning) {
+                            relayStopThroughSystemUi();
+                        }
+                    }, 400L, TimeUnit.MILLISECONDS);
+                } else {
+                    relayStopThroughSystemUi();
                 }
-                work().schedule(() -> {
-                    if (proxyRunning) {
-                        sendFallbackPendingIntent();
-                    }
-                }, 450L, TimeUnit.MILLISECONDS);
             } catch (Throwable e) {
                 log("sendStopAction err: " + e);
             }
         });
     }
 
-    private static void sendFallbackPendingIntent() {
+    private static boolean trySendNativeStopPendingIntent() {
         PendingIntent p = lastActionIntent;
-        if (p == null) return;
+        if (p == null) return false;
         try {
             p.send();
-            log("stop fallback pendingIntent sent");
-        } catch (Throwable ignored) {
+            log("native stop pendingIntent sent");
+            return true;
+        } catch (Throwable t) {
+            log("native stop pendingIntent failed: " + t);
+            return false;
         }
     }
 

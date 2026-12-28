@@ -1116,6 +1116,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openAppDetails(String pkg) {
+        try {
+            Intent detail = new Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", pkg, null));
+            detail.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(detail);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开应用详情页", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void showRestartDialog() {
         if (!isAlive()) return;
         dismissActiveDialog();
@@ -1189,13 +1201,15 @@ public class MainActivity extends Activity {
                 final int exitCode = p.waitFor();
                 final String errMsg = new String(errBos.toByteArray(), StandardCharsets.UTF_8).trim();
                 if (exitCode != 0) {
+                    final String targetPkg = flclash ? IslandModule.FLCLASH : IslandModule.SYSTEMUI;
                     handler.post(() -> {
                         if (!isAlive()) return;
                         dismissActiveDialog();
                         String detail = "未获得 Root 授权（退出码 " + exitCode + "）"
                                 + (errMsg.isEmpty() ? "。" : "：" + errMsg + "\n")
-                                + "请在 Magisk / KernelSU / APatch 中为本模块开启超级用户权限，或前往系统设置手动强制停止系统界面与 FlClash。";
-                        activeDialog = ui.showInfoDialog(this, "未获得 Root 权限", detail, "知道了", null);
+                                + "请在 Magisk / KernelSU / APatch 中为本模块开启超级用户权限，或前往应用详情页手动强行停止。";
+                        activeDialog = ui.showActionDialog(this, "未获得 Root 权限", detail,
+                                "知道了", "应用详情", () -> openAppDetails(targetPkg));
                     });
                     return;
                 }
@@ -1219,12 +1233,13 @@ public class MainActivity extends Activity {
                     }, 1800L);
                 }
             } catch (Throwable t) {
+                final String targetPkg = flclash ? IslandModule.FLCLASH : IslandModule.SYSTEMUI;
                 handler.post(() -> {
                     if (isAlive()) {
                         dismissActiveDialog();
-                        activeDialog = ui.showInfoDialog(this, "未获得 Root 权限",
-                                "无法调起 su 进程（" + t.getMessage() + "）。请在 Root 管理器中为本模块开启超级用户权限，或手动强制停止系统界面与 FlClash。",
-                                "知道了", null);
+                        activeDialog = ui.showActionDialog(this, "未获得 Root 权限",
+                                "无法调起 su 进程（" + t.getMessage() + "）。请在 Root 管理器中为本模块开启超级用户权限，或前往应用详情页手动强行停止。",
+                                "知道了", "应用详情", () -> openAppDetails(targetPkg));
                     }
                 });
             }

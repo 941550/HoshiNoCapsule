@@ -46,6 +46,8 @@ public class SettingsActivity extends Activity {
     private static final int PHASE_STOPPED = 2;
 
     private static final String[][] RECENT_LOGS = {
+            {"v61", "优化后台回收、停止响应与锁屏显示",
+                    "补齐强杀后台后的胶囊超时清理与通知取消监听；停止代理改为优先触发通知原生动作，避免打断前台应用；新增锁屏显示设置与无 Root 跳转应用详情，缓存广播 UID 校验并精简安装包体积。"},
             {"v60", "精简界面文案与更新日志",
                     "清理应用内冗余描述与术语，补充星流前台自动隐藏说明及 SDK 版权声明文件。"},
             {"v59", "调整卡片排版与停止按钮",
@@ -205,6 +207,7 @@ public class SettingsActivity extends Activity {
     private TextView cardStyleValueTv;
     private LinearLayout dashMetricsBlock;
     private TextView dashMetricsValueTv;
+    private TextView lockVisValueTv;
 
     private final Bitmap[] previewIconBitmaps = new Bitmap[Ui.DASH_ICON_KEYS.length];
 
@@ -578,6 +581,20 @@ public class SettingsActivity extends Activity {
                 ("dashboard".equals(initCardStyle) || "mirror".equals(initCardStyle))
                         ? View.VISIBLE : View.GONE);
         typoCard.addView(dashMetricsBlock);
+
+        typoCard.addView(ui.dividerView(this));
+
+        int initLockIdx = Ui.indexOfKey(Ui.LOCK_VIS_KEYS, Ui.getLockVisibility(this));
+        lockVisValueTv = createValueLabel(Ui.LOCK_VIS_NAMES[initLockIdx]);
+        final LinearLayout lockVisRow = buildDropdownRow("锁屏显示", lockVisValueTv);
+        lockVisRow.setOnClickListener(v -> {
+            int curIdx = Ui.indexOfKey(Ui.LOCK_VIS_KEYS, Ui.getLockVisibility(this));
+            ui.showDropdownPopup(this, lockVisRow, Ui.LOCK_VIS_NAMES, curIdx, idx -> {
+                Ui.setLockVisibility(this, Ui.LOCK_VIS_KEYS[idx]);
+                lockVisValueTv.setText(Ui.LOCK_VIS_NAMES[idx]);
+            });
+        });
+        typoCard.addView(lockVisRow);
         root.addView(typoCard);
 
         applyStageVisibilityImmediate();

@@ -78,6 +78,9 @@ final class Ui {
             "上传 + 下载"
     };
 
+    static final String[] LOCK_VIS_KEYS = {"public", "title_only", "hidden"};
+    static final String[] LOCK_VIS_NAMES = {"完整显示", "仅显示标题", "锁屏隐藏"};
+
     static final String[] DASH_ICON_KEYS = {
             "crane", "fox", "loong", "butterfly", "phoenix",
             "star", "neko", "vortex", "kitsune", "dango",
@@ -257,10 +260,6 @@ final class Ui {
         return dark ? ACCENT_DARK[idx] : ACCENT_LIGHT[idx];
     }
 
-    String accentDisplayName() {
-        return ACCENT_NAMES[accentIndex(accentKey)];
-    }
-
     String signature() {
         return mode + "|" + (dark ? "dark" : "light") + "|" + style + "|" + accentKey;
     }
@@ -411,6 +410,26 @@ final class Ui {
         broadcastIslandConfig(c);
     }
 
+    static String normalizeLockVisibility(String v) {
+        if ("title_only".equals(v) || "hidden".equals(v)) return v;
+        return "public";
+    }
+
+    static String getLockVisibility(Context c) {
+        String v = c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .getString("lock_visibility", "public");
+        return normalizeLockVisibility(v);
+    }
+
+    static void setLockVisibility(Context c, String vis) {
+        String clean = normalizeLockVisibility(vis);
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE)
+                .edit()
+                .putString("lock_visibility", clean)
+                .apply();
+        broadcastIslandConfig(c);
+    }
+
 
 
     /**
@@ -483,6 +502,7 @@ final class Ui {
         i.putExtra("dashboard_icon", getDashboardIcon(c));
         i.putExtra("accent_key", getAccent(c));
         i.putExtra("satellite_ring", isSatelliteRingEnabled(c));
+        i.putExtra("lock_visibility", getLockVisibility(c));
     }
 
     static void broadcastIslandConfig(Context c) {
@@ -1109,10 +1129,6 @@ final class Ui {
             this.listener = l;
         }
 
-        boolean isChecked() {
-            return checked;
-        }
-
         void toggle() {
             setChecked(!checked, true, true);
         }
@@ -1204,13 +1220,6 @@ final class Ui {
         return g;
     }
 
-    GradientDrawable chipBg() {
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(innerRadius);
-        g.setColor(chip);
-        return g;
-    }
-
     Drawable topCircleBg(Context c) {
         return new PrismGlassDrawable(c, dark, accent, dp(c, 20), false);
     }
@@ -1297,23 +1306,6 @@ final class Ui {
         line.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 0.7f))));
         return line;
-    }
-
-    View primaryButton(Context c, String label, View.OnClickListener click) {
-        TextView b = new TextView(c);
-        b.setText(label);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        b.setTextColor(accent);
-        b.getPaint().setFakeBoldText(true);
-        b.setGravity(Gravity.CENTER);
-        b.setSingleLine(true);
-        b.setPadding(dp(c, 10), dp(c, 13.5f), dp(c, 10), dp(c, 13.5f));
-        b.setBackground(glass(c, radius));
-        b.setOnClickListener(v -> {
-            performClickHaptic(v);
-            if (click != null) click.onClick(v);
-        });
-        return b;
     }
 
     // ─────────────────────── 极光棱镜悬浮圆角弹出选择菜单 ───────────────────────
@@ -1499,6 +1491,7 @@ final class Ui {
         btn.setText(label);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         btn.getPaint().setFakeBoldText(true);
+        btn.setSingleLine(true);
         btn.setGravity(Gravity.CENTER);
         int hPad = dp(c, 16);
         int vPad = dp(c, 12.5f);
@@ -1549,8 +1542,8 @@ final class Ui {
         return dialog;
     }
 
-    Dialog showConfirmDialog(Activity act, String titleStr, String subtitleStr, String detailNotes,
-                             String negLabel, String posLabel, Runnable onPositive) {
+    Dialog showActionDialog(Activity act, String titleStr, String messageStr,
+                            String negLabel, String posLabel, Runnable onPositive) {
         LinearLayout box = new LinearLayout(act);
         final Dialog dialog = createBaseDialog(act, box, true);
 
@@ -1559,31 +1552,17 @@ final class Ui {
         box.addView(title, lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        if (subtitleStr != null && !subtitleStr.isEmpty()) {
-            TextView subTv = text(act, subtitleStr, 13f, sub, false);
-            subTv.setGravity(Gravity.CENTER);
-            subTv.setLineSpacing(0, 1.25f);
-            box.addView(subTv, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 8), 0));
-        }
-
-        if (detailNotes != null && !detailNotes.isEmpty()) {
-            ScrollView noteScroll = new ScrollView(act);
-            int notePad = dp(act, 14);
-            noteScroll.setPadding(notePad, dp(act, 12), notePad, dp(act, 12));
-            noteScroll.setBackground(podBg(act, coui ? 12 : 16));
-            TextView noteTv = text(act, detailNotes, 13f, text, false);
-            noteTv.setLineSpacing(0, 1.32f);
-            noteScroll.addView(noteTv);
-            box.addView(noteScroll, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 14), 0));
-        }
+        TextView msg = text(act, messageStr, 14f, sub, false);
+        msg.setGravity(Gravity.CENTER);
+        msg.setLineSpacing(0, 1.3f);
+        box.addView(msg, lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 12), dp(act, 20)));
 
         LinearLayout btnRow = new LinearLayout(act);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView cancelBtn = dialogPillButton(act, negLabel == null ? "稍后" : negLabel, 0,
+        TextView cancelBtn = dialogPillButton(act, negLabel == null ? "知道了" : negLabel, 0,
                 v -> dialog.dismiss());
-        TextView confirmBtn = dialogPillButton(act, posLabel == null ? "确定" : posLabel, 2, v -> {
+        TextView actionBtn = dialogPillButton(act, posLabel == null ? "确定" : posLabel, 2, v -> {
             dialog.dismiss();
             if (onPositive != null) onPositive.run();
         });
@@ -1593,9 +1572,9 @@ final class Ui {
         LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         btnRow.addView(cancelBtn, leftLp);
-        btnRow.addView(confirmBtn, rightLp);
+        btnRow.addView(actionBtn, rightLp);
         box.addView(btnRow, lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(act, 20), 0));
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
         dialog.show();
         return dialog;

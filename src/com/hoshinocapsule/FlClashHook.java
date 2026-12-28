@@ -9,7 +9,7 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** FlClash 进程：获取 Application 上下文，并精确跟踪前台通知服务的启动、notify 刷新、停止与销毁兜底。 */
+/** FlClash 进程：获取 Application 上下文，跟踪前台通知服务的启动、notify 刷新、cancel 移除、停止与销毁。 */
 final class FlClashHook {
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
 
@@ -84,7 +84,7 @@ final class FlClashHook {
             module.log(6, IslandModule.TAG, "hook startForeground failed", t);
         }
 
-        // 前瞻兼容兜底：若后续版本 FlClash 改用 NotificationManager.notify 刷新活跃前台通知网速，无缝衔接更新
+        // 兼容 NotificationManager.notify 刷新活跃前台通知网速
         try {
             Method notifyMethod = NotificationManager.class.getDeclaredMethod(
                     "notify", String.class, int.class, Notification.class);
@@ -111,7 +111,71 @@ final class FlClashHook {
             module.log(5, IslandModule.TAG, "hook NotificationManager.notify failed: " + t);
         }
 
-        // 仅在真正移除通知、停止或销毁当前前台服务实例时结束胶囊（含 onDestroy 兜底，防异常退场残留幽灵胶囊）
+        // 补齐 NotificationManager.cancel / cancelAll 监听，覆盖先 STOP_FOREGROUND_DETACH 再单独移除通知的场景
+        try {
+            int cancelHooked = 0;
+            for (Method cm : NotificationManager.class.getDeclaredMethods()) {
+                final String cName = cm.getName();
+                final Class<?>[] cTypes = cm.getParameterTypes();
+                if ("cancel".equals(cName) && cTypes.length == 2
+                        && cTypes[0] == String.class && cTypes[1] == int.class) {
+                    module.hook(cm)
+                            .setId("hoshinocapsule_nm_cancel_tag_id")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                try {
+                                    Object tagArg = chain.getArg(0);
+                                    Object idArg = chain.getArg(1);
+                                    if (idArg instanceof Integer) {
+                                        String tagStr = (tagArg instanceof String) ? (String) tagArg : null;
+                                        Bridge.onNotificationCancelled(tagStr, (Integer) idArg, false);
+                                    }
+                                } catch (Throwable t) {
+                                    module.log(6, IslandModule.TAG, "nm cancel(tag,id) err", t);
+                                }
+                                return result;
+                            });
+                    cancelHooked++;
+                } else if ("cancel".equals(cName) && cTypes.length == 1 && cTypes[0] == int.class) {
+                    module.hook(cm)
+                            .setId("hoshinocapsule_nm_cancel_id")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                try {
+                                    Object idArg = chain.getArg(0);
+                                    if (idArg instanceof Integer) {
+                                        Bridge.onNotificationCancelled(null, (Integer) idArg, false);
+                                    }
+                                } catch (Throwable t) {
+                                    module.log(6, IslandModule.TAG, "nm cancel(id) err", t);
+                                }
+                                return result;
+                            });
+                    cancelHooked++;
+                } else if ("cancelAll".equals(cName) && cTypes.length == 0) {
+                    module.hook(cm)
+                            .setId("hoshinocapsule_nm_cancelAll")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                try {
+                                    Bridge.onNotificationCancelled(null, -1, true);
+                                } catch (Throwable t) {
+                                    module.log(6, IslandModule.TAG, "nm cancelAll err", t);
+                                }
+                                return result;
+                            });
+                    cancelHooked++;
+                }
+            }
+            module.log(4, IslandModule.TAG, "hooked NotificationManager.cancel x" + cancelHooked);
+        } catch (Throwable t) {
+            module.log(5, IslandModule.TAG, "hook NotificationManager.cancel failed: " + t);
+        }
+
+        // 在移除通知、停止或销毁当前前台服务实例时结束胶囊（记录 DETACH 状态以配合 cancelAll 精确判定）
         for (Method method : Service.class.getDeclaredMethods()) {
             final String name = method.getName();
             if (!"stopForeground".equals(name)
@@ -135,10 +199,12 @@ final class FlClashHook {
                                 if ("stopForeground".equals(name) && types.length == 1) {
                                     Object arg0 = chain.getArg(0);
                                     if (arg0 instanceof Boolean && !((Boolean) arg0)) {
+                                        Bridge.onForegroundDetached(self);
                                         return result;
                                     }
                                     if (arg0 instanceof Integer
                                             && (((Integer) arg0) & Service.STOP_FOREGROUND_REMOVE) == 0) {
+                                        Bridge.onForegroundDetached(self);
                                         return result;
                                     }
                                 }

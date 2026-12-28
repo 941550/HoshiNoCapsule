@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 系统界面进程：
- * 1. 仅为 FlClash 无损放行星河岛投送权限；
- * 2. 在独立透明后台任务中静默代发暂停/停止动作；
- * 3. 常驻缓存最新星河岛外观配置（含胶囊右侧对齐、副岛负载环与展开卡片样式），供未运行的 FlClash 下次冷启动时零丢包即时对齐。
+ * 1. 仅为 FlClash 放行星河岛投送权限；
+ * 2. 作为通知原生 PendingIntent 的兜底通道，代发后台停止动作；
+ * 3. 常驻缓存最新星河岛外观与锁屏显示配置，供未运行的 FlClash 下次冷启动即时同步。
  */
 final class SysUiHook {
     private static final String FLCLASH_STOP_ACTION = "com.follow.clash.action.STOP";
@@ -35,6 +35,7 @@ final class SysUiHook {
     private static final String KEY_DASHBOARD_ICON = "dashboard_icon";
     private static final String KEY_ACCENT = "accent_key";
     private static final String KEY_SATELLITE_RING = "satellite_ring";
+    private static final String KEY_LOCK_VISIBILITY = "lock_visibility";
 
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
     private static final AtomicBoolean RECEIVER_REGISTERED = new AtomicBoolean(false);
@@ -49,6 +50,7 @@ final class SysUiHook {
     private static volatile String cachedDashIcon = "crane";
     private static volatile String cachedAccent = "blue";
     private static volatile boolean cachedSatelliteRing = true;
+    private static volatile String cachedLockVisibility = "public";
 
     private SysUiHook() {}
 
@@ -149,6 +151,7 @@ final class SysUiHook {
             cachedDashIcon = sp.getString(KEY_DASHBOARD_ICON, "crane");
             cachedAccent = sp.getString(KEY_ACCENT, "blue");
             cachedSatelliteRing = sp.getBoolean(KEY_SATELLITE_RING, true);
+            cachedLockVisibility = sp.getString(KEY_LOCK_VISIBILITY, "public");
             hasCachedConfig = true;
         } catch (Throwable ignored) {
         }
@@ -173,12 +176,14 @@ final class SysUiHook {
         String dMetrics = intent.getStringExtra(KEY_DASHBOARD_METRICS);
         String dIcon = intent.getStringExtra(KEY_DASHBOARD_ICON);
         String accent = intent.getStringExtra(KEY_ACCENT);
+        String lockVis = intent.getStringExtra(KEY_LOCK_VISIBILITY);
         if (capMode != null) cachedCapsuleMode = capMode;
         if (capAlign != null) cachedCapsuleAlign = capAlign;
         if (cStyle != null) cachedCardStyle = cStyle;
         if (dMetrics != null) cachedDashMetrics = dMetrics;
         if (dIcon != null) cachedDashIcon = dIcon;
         if (accent != null) cachedAccent = accent;
+        if (lockVis != null) cachedLockVisibility = lockVis;
         if (intent.hasExtra(KEY_SATELLITE_RING)) {
             cachedSatelliteRing = intent.getBooleanExtra(KEY_SATELLITE_RING, true);
         }
@@ -195,6 +200,7 @@ final class SysUiHook {
                         .putString(KEY_DASHBOARD_ICON, cachedDashIcon)
                         .putString(KEY_ACCENT, cachedAccent)
                         .putBoolean(KEY_SATELLITE_RING, cachedSatelliteRing)
+                        .putString(KEY_LOCK_VISIBILITY, cachedLockVisibility)
                         .apply();
             }
         } catch (Throwable ignored) {
@@ -257,6 +263,7 @@ final class SysUiHook {
                 cfg.putExtra(KEY_DASHBOARD_ICON, cachedDashIcon);
                 cfg.putExtra(KEY_ACCENT, cachedAccent);
                 cfg.putExtra(KEY_SATELLITE_RING, cachedSatelliteRing);
+                cfg.putExtra(KEY_LOCK_VISIBILITY, cachedLockVisibility);
             }
             IpcAuth.attachCallerToken(ctx, cfg);
             ctx.sendBroadcast(cfg);
@@ -334,7 +341,6 @@ final class SysUiHook {
             } else {
                 ctx.registerReceiver(receiver, filter);
             }
-            // 监听星流宿主覆盖安装/更新事件，SystemUI 进程第一时间刷新协议号并主动唤醒运行中的 FlClash 重连
             BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
@@ -356,7 +362,6 @@ final class SysUiHook {
             } else {
                 ctx.registerReceiver(pkgReceiver, pkgFilter);
             }
-            // SystemUI 重启就绪时主动向可能已在后台运行的 FlClash 推送一次宿主协议号与配置
             pushCachedConfigToFlClash(ctx, module);
             module.log(4, IslandModule.TAG, "sysui status & config relay receiver registered");
         } catch (Throwable t) {

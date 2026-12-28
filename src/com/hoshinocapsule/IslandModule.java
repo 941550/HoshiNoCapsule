@@ -25,8 +25,8 @@ public class IslandModule extends XposedModule {
     public static final String META_HOST_PROTOCOL = "com.astraisland.HOST_PROTOCOL";
 
     /** 模块统一版本号（清单与界面共用）。 */
-    public static final int VERSION_CODE = 60;
-    public static final String VERSION_NAME = "60";
+    public static final int VERSION_CODE = 61;
+    public static final String VERSION_NAME = "61";
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
